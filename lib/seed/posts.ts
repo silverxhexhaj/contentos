@@ -1,0 +1,31 @@
+import type { SeedPost } from './types';
+
+// buildPosts()
+export const POSTS: SeedPost[] = [
+  { id: 'p1', biz: 'vento', pl: 'ig', type: 'Reel', day: 10, time: '09:30', status: 'scheduled', title: "Kafeja e parë e mëngjesit — rituali që s'ndryshon", camp: 'July Roast Drop', er: '', reach: '' },
+  { id: 'p2', biz: 'vento', pl: 'ig', type: 'Carousel', day: 8, time: '10:00', status: 'published', title: 'Behind the roast: single-origin Ethiopia', camp: '', er: '6.2%', reach: '12.4k' },
+  { id: 'p3', biz: 'vento', pl: 'fb', type: 'Post', day: 12, time: '11:00', status: 'scheduled', title: 'Si ta ruani freskinë e kafesë në shtëpi', camp: '', er: '', reach: '' },
+  { id: 'p4', biz: 'vento', pl: 'ig', type: 'Story', day: 14, time: '09:00', status: 'ready', title: 'Subscriber story: mëngjesi i Andit', camp: '', er: '', reach: '' },
+  { id: 'p5', biz: 'vento', pl: 'tt', type: 'Reel', day: 16, time: '18:00', status: 'draft', title: '3 gabime që bëni me espresson', camp: '', er: '', reach: '' },
+  { id: 'p6', biz: 'vento', pl: 'ig', type: 'Post', day: 21, time: '09:30', status: 'scheduled', title: 'July roast drop — Yirgacheffe', camp: 'July Roast Drop', er: '', reach: '' },
+  { id: 'p7', biz: 'vento', pl: 'yt', type: 'Short', day: 18, time: '12:00', status: 'scheduled', title: 'Weekend brew guide: V60 në 3 minuta', camp: '', er: '', reach: '' },
+  { id: 'p8', biz: 'vento', pl: 'ig', type: 'Story', day: 24, time: '17:00', status: 'draft', title: 'Pas skenave: dita e pjekjes', camp: '', er: '', reach: '' },
+  { id: 'p25', biz: 'vento', pl: 'ig', type: 'Post', day: 7, time: '09:00', status: 'failed', title: 'Espresso quiz: sa e njeh kafenë?', camp: '', er: '', reach: '' },
+  { id: 'p9', biz: 'limited', pl: 'li', type: 'Post', day: 10, time: '12:00', status: 'scheduled', title: 'How we ship AI agents for clients in 2 weeks', camp: 'Agency Authority', er: '', reach: '' },
+  { id: 'p10', biz: 'limited', pl: 'li', type: 'Carousel', day: 15, time: '10:00', status: 'ready', title: 'Case study: 3× content output for a DTC brand', camp: 'Agency Authority', er: '', reach: '' },
+  { id: 'p11', biz: 'limited', pl: 'x', type: 'Thread', day: 9, time: '16:00', status: 'published', title: 'The agency stack we actually use in 2026', camp: '', er: '4.1%', reach: '8.9k' },
+  { id: 'p12', biz: 'limited', pl: 'li', type: 'Post', day: 11, time: '09:00', status: 'scheduled', title: "We're hiring: senior brand designer", camp: '', er: '', reach: '' },
+  { id: 'p13', biz: 'limited', pl: 'li', type: 'Post', day: 17, time: '11:30', status: 'draft', title: 'Client onboarding, fully automated', camp: '', er: '', reach: '' },
+  { id: 'p14', biz: 'limited', pl: 'x', type: 'Post', day: 22, time: '15:00', status: 'scheduled', title: 'What GPT-5 changed for our internal workflows', camp: 'Agency Authority', er: '', reach: '' },
+  { id: 'p15', biz: 'amvisa', pl: 'tt', type: 'Short', day: 10, time: '17:45', status: 'draft', title: '5 vegla kuzhine nën €30 që kursejnë kohë', camp: 'Summer Refresh', er: '', reach: '' },
+  { id: 'p16', biz: 'amvisa', pl: 'yt', type: 'Short', day: 13, time: '14:00', status: 'scheduled', title: 'Blender showdown: 3 modele në test', camp: '', er: '', reach: '' },
+  { id: 'p17', biz: 'amvisa', pl: 'fb', type: 'Post', day: 11, time: '10:00', status: 'scheduled', title: 'Hekurosje pa stres: udhëzuesi i plotë', camp: '', er: '', reach: '' },
+  { id: 'p18', biz: 'amvisa', pl: 'ig', type: 'Carousel', day: 20, time: '12:00', status: 'scheduled', title: 'Summer kitchen refresh — java e ofertave', camp: 'Summer Refresh', er: '', reach: '' },
+  { id: 'p19', biz: 'amvisa', pl: 'ig', type: 'Reel', day: 23, time: '18:30', status: 'draft', title: 'Para & pas: organizimi i kuzhinës', camp: '', er: '', reach: '' },
+  { id: 'p20', biz: 'amvisa', pl: 'fb', type: 'Post', day: 26, time: '11:00', status: 'idea', title: 'Personal care picks për mamatë e zëna', camp: 'Summer Refresh', er: '', reach: '' },
+  { id: 'p21', biz: 'personal', pl: 'x', type: 'Thread', day: 9, time: '09:00', status: 'published', title: 'Building 3 businesses with AI — what I actually learned', camp: '', er: '5.8%', reach: '21k' },
+  { id: 'p22', biz: 'personal', pl: 'li', type: 'Post', day: 14, time: '08:30', status: 'scheduled', title: 'Nga kafeja te AI: pse ndërtoj në publik', camp: '', er: '', reach: '' },
+  { id: 'p23', biz: 'personal', pl: 'yt', type: 'Short', day: 19, time: '13:00', status: 'draft', title: 'My content system, explained in 90 seconds', camp: '', er: '', reach: '' },
+  { id: 'p24', biz: 'personal', pl: 'li', type: 'Post', day: 28, time: '09:00', status: 'idea', title: 'One year of building in public — numbers inside', camp: '', er: '', reach: '' },
+  { id: 'p26', biz: 'personal', pl: 'ig', type: 'Carousel', day: 10, time: '20:00', status: 'progress', title: 'My 5 rules for AI content — carousel', camp: '', er: '', reach: '' },
+];

@@ -1,0 +1,53 @@
+import type { BizId, SeedGeneration } from './types';
+
+// GEN
+export const GENERATIONS: Record<BizId, SeedGeneration> = {
+  vento: {
+    hook: "POV: ora është 6:47 dhe bota s'ka zë ende.",
+    cap: "POV: ora është 6:47 dhe bota s'ka zë ende.\n\nKafeja e parë nuk është thjesht kafeinë — është i vetmi moment i ditës që është vetëm yti.\n\nÇdo pako Vento piqet brenda 48 orëve para se të niset. Sepse rituali yt i mëngjesit meriton më shumë se kafe rafti supermarketi.\n\nPjekja e korrikut: Yirgacheffe — nota bergamoti dhe mjaltë.",
+    short: "Ora 6:47. Bota s'ka zë.\n\nKafeja e parë — i vetmi moment që është vetëm yti. Pjekur brenda 48 orëve, në derën tënde.\n\nPjekja e korrikut sapo doli.",
+    bold: "Kafeja e supermarketit është pjekur para 8 muajsh. E jotja meriton 48 orë.\n\nYirgacheffe i korrikut: bergamot, mjaltë, zero kompromis. Rituali yt i mëngjesit sapo u përmirësua.",
+    long: "POV: ora është 6:47 dhe bota s'ka zë ende.\n\nKafeja e parë nuk është thjesht kafeinë — është i vetmi moment i ditës që është vetëm yti.\n\nÇdo pako Vento piqet brenda 48 orëve para se të niset. Sepse rituali yt i mëngjesit meriton më shumë se kafe rafti supermarketi.\n\nPjekja e korrikut: Yirgacheffe — nota bergamoti dhe mjaltë.\n\nP.S. Abonentët e rinj marrin guidën tonë të brewing-ut falas — V60, moka dhe espresso, hap pas hapi.",
+    alt: "POV: it's 6:47 and the world is still quiet.\n\nYour first coffee isn't caffeine — it's the only moment of the day that's entirely yours.\n\nEvery Vento bag is roasted within 48 hours of shipping. Your morning ritual deserves better than shelf coffee.\n\nJuly roast: Yirgacheffe — bergamot and honey notes.",
+    v2: "Nuk të duhet më shumë kohë në mëngjes. Të duhet një ritual më i mirë.\n\n5 minuta, një V60 dhe pjekja e korrikut nga Yirgacheffe. Kaq.\n\nAbonohu dhe mos mendo më kurrë për kafenë e mbaruar.",
+    v3: "48 orë nga pjekja te dera jote.\n\nKjo është e gjithë filozofia jonë, në një fjali.\n\nYirgacheffe — korriku. Bergamot. Mjaltë.",
+    tags: ['#kafe', '#specialtycoffee', '#morningritual', '#ventocaffe', '#coffeelovers', '#shqipëri'],
+    cta: 'Abonohu → ventocaffe.com',
+  },
+  limited: {
+    hook: 'Most agencies sell hours. We ship outcomes.',
+    cap: "Most agencies sell hours. We ship outcomes.\n\nIn the last 6 months we deployed 14 AI agents for clients — onboarding, content ops, support triage.\n\nThe playbook is always the same:\n1. Map the workflow\n2. Automate the repeatable 80%\n3. Keep humans on judgment calls\n\nTwo weeks from kickoff to production. Every time.",
+    short: "14 AI agents shipped in 6 months. Same playbook every time:\n\nMap the workflow → automate the repeatable 80% → keep humans on judgment.\n\nKickoff to production in 2 weeks.",
+    bold: "Your agency is billing you for work an agent should do.\n\nWe ship client-ready AI agents in 14 days — onboarding, content ops, support triage. The 80% that repeats gets automated. The 20% that matters stays human.",
+    long: "Most agencies sell hours. We ship outcomes.\n\nIn the last 6 months we deployed 14 AI agents for clients — onboarding, content ops, support triage.\n\nThe playbook is always the same:\n1. Map the workflow\n2. Automate the repeatable 80%\n3. Keep humans on judgment calls\n\nTwo weeks from kickoff to production. Every time.\n\nWe documented the full 14-day rollout — from workflow audit to production handoff — in a free teardown. Link in comments.",
+    alt: "Shumica e agjencive shesin orë pune. Ne dorëzojmë rezultate.\n\nNë 6 muajt e fundit kemi vendosur 14 agjentë AI për klientët — onboarding, operacione përmbajtjeje, suport.\n\nNga fillimi në produksion: 2 javë. Çdo herë.",
+    v2: '"Can AI actually run our content ops?"\n\nA client asked us this in January. Six months later their team ships 3× the content with the same headcount.\n\nHere is the exact stack we deployed…',
+    v3: "2 weeks. 1 AI agent. 0 missed handoffs.\n\nThat's the standard now.",
+    tags: ['#aiagents', '#agencylife', '#automation', '#b2b', '#buildinpublic'],
+    cta: 'Book a workflow audit → limitedlabs.io',
+  },
+  amvisa: {
+    hook: 'Kuzhina juaj, 30 minuta më e shpejtë çdo ditë.',
+    cap: "Kuzhina juaj, 30 minuta më e shpejtë çdo ditë.\n\n5 vegla nën €30 që i bëjnë punët e shtëpisë të ndjehen gjysmë më të lehta:\n\n1. Blenderi portativ X200\n2. Hekuri me avull S30\n3. Seti organizues i sirtarëve\n4. Peshorja smart e kuzhinës\n5. Mikseri i heshtur M10\n\nTë gjitha me dërgesë falas këtë javë.",
+    short: "5 vegla kuzhine nën €30 që kursejnë 30 minuta në ditë.\n\nBlender, hekur me avull, organizues — dërgesa falas këtë javë.",
+    bold: "Mos e blini asnjë vegël kuzhine para se ta shihni këtë listë.\n\n5 produkte nën €30 që zëvendësojnë orë të tëra punë shtëpie. Numri 3 është surpriza e fshehur.",
+    long: "Kuzhina juaj, 30 minuta më e shpejtë çdo ditë.\n\n5 vegla nën €30 që i bëjnë punët e shtëpisë të ndjehen gjysmë më të lehta:\n\n1. Blenderi portativ X200\n2. Hekuri me avull S30\n3. Seti organizues i sirtarëve\n4. Peshorja smart e kuzhinës\n5. Mikseri i heshtur M10\n\nTë gjitha me dërgesë falas këtë javë.\n\nÇdo produkt është testuar nga ekipi ynë dhe vjen me garanci 24-muajshe.",
+    alt: "Your kitchen, 30 minutes faster every day.\n\n5 tools under €30 that make housework feel half as heavy — blender, steam iron, drawer organizers and more.\n\nFree shipping this week.",
+    v2: "Para & pas: sirtari i kuzhinës pas setit organizues Amvisa.\n\n15 sekonda video, 3 muaj qetësi mendore. Linku në bio.",
+    v3: "€30. 5 vegla. 30 minuta të kursyera çdo ditë.\n\nMatematika më e mirë e kësaj jave.",
+    tags: ['#kuzhina', '#homehacks', '#amvisa', '#shtëpia', '#oferta'],
+    cta: 'Bli tani → amvisa.shop',
+  },
+  personal: {
+    hook: "I run 3 businesses with AI. Here's what nobody tells you.",
+    cap: "I run 3 businesses with AI. Here's what nobody tells you.\n\nThe tools aren't the hard part. The hard part is context — teaching AI what your brand sounds like, who it talks to, what it never says.\n\nOnce that's set, one person really can run the content of three companies.\n\nI'm documenting the whole system as I build it.",
+    short: "Running 3 businesses with AI.\n\nThe tools are easy. Context is hard — voice, audience, boundaries.\n\nGet that right and one person can do the work of a team.",
+    bold: "One person. Three businesses. Zero content team.\n\nAI didn't replace my team — it became it. The unlock isn't the model, it's the context you feed it.",
+    long: "I run 3 businesses with AI. Here's what nobody tells you.\n\nThe tools aren't the hard part. The hard part is context — teaching AI what your brand sounds like, who it talks to, what it never says.\n\nOnce that's set, one person really can run the content of three companies.\n\nI'm documenting the whole system as I build it.\n\nNext week I'm sharing the exact brand-context template I use for all three companies. Follow along.",
+    alt: "Drejtoj 3 biznese me AI. Ja çfarë nuk ju thotë askush.\n\nVeglat s'janë pjesa e vështirë. E vështira është konteksti — t'i mësosh AI-së si tingëllon marka jote.\n\nPo e dokumentoj gjithë sistemin ndërsa e ndërtoj.",
+    v2: "My content system in 4 steps:\n\n1. Every idea goes in one inbox\n2. AI drafts in each brand's voice\n3. I edit 20%, approve, schedule\n4. Analytics feed next week's plan\n\nThat's it. That's the whole system.",
+    v3: "3 businesses. 1 content system. 90 minutes a day.\n\nDocumenting everything.",
+    tags: ['#buildinpublic', '#aitools', '#solopreneur', '#contentops'],
+    cta: 'Follow the build →',
+  },
+};

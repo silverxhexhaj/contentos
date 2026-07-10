@@ -1,0 +1,347 @@
+'use client';
+
+import * as React from 'react';
+import { useStudioStore } from '@/lib/store/studioStore';
+import { useAppStore } from '@/lib/store/appStore';
+import { SEED } from '@/lib/seed';
+import type { BizId, PlatformId } from '@/lib/seed/types';
+import { Button, Modal } from '@/components/ui';
+import { Instagram } from './previews/Instagram';
+import { LinkedIn } from './previews/LinkedIn';
+import { XPost } from './previews/XPost';
+import { Vertical } from './previews/Vertical';
+import { Facebook } from './previews/Facebook';
+
+interface ScheduleSlot {
+  key: string;
+  label: string;
+  day: number;
+  time: string;
+  tag?: string;
+}
+
+const SCHEDULE_SLOTS: ScheduleSlot[] = [
+  { key: 'today', label: 'Today · 18:00', day: 10, time: '18:00' },
+  { key: 'tomorrow', label: 'Tomorrow · 09:30', day: 11, time: '09:30', tag: 'Best time' },
+  { key: 'sat', label: 'Sat, Jul 12 · 11:00', day: 12, time: '11:00' },
+];
+
+export function PreviewPanel() {
+  const biz = useStudioStore((s) => s.biz);
+  const preview = useStudioStore((s) => s.preview);
+  const caption = useStudioStore((s) => s.caption);
+  const captionLive = useStudioStore((s) => s.captionLive);
+  const hashtags = useStudioStore((s) => s.hashtags);
+  const imgRatio = useStudioStore((s) => s.imgRatio);
+  const imgGen = useStudioStore((s) => s.imgGen);
+  const generated = useStudioStore((s) => s.generated);
+  const plats = useStudioStore((s) => s.plats);
+
+  const setPreview = useStudioStore((s) => s.setPreview);
+  const saveDraft = useStudioStore((s) => s.saveDraft);
+  const schedule = useStudioStore((s) => s.schedule);
+  const publishNow = useStudioStore((s) => s.publishNow);
+
+  const showToast = useAppStore((s) => s.showToast);
+
+  const [modalOpen, setModalOpen] = React.useState(false);
+  const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
+
+  const business = SEED.businesses[biz as BizId];
+  const platform = SEED.platforms.find((p) => p.id === preview);
+
+  const rawCaption = captionLive || caption;
+  const displayCaption = rawCaption || 'Your caption appears here after you generate.';
+
+  function requireGenerated(action: () => void) {
+    if (!generated) {
+      showToast('Generate content first');
+      return;
+    }
+    action();
+  }
+
+  function handleSave() {
+    requireGenerated(() => saveDraft());
+  }
+
+  function handleOpenSchedule() {
+    requireGenerated(() => setModalOpen(true));
+  }
+
+  function handlePublish() {
+    requireGenerated(() => publishNow());
+  }
+
+  function handleAddToCampaign() {
+    showToast('Added to a new campaign');
+  }
+
+  function handleConfirmSchedule() {
+    const slot = SCHEDULE_SLOTS.find((s) => s.key === selectedSlot) ?? SCHEDULE_SLOTS[1];
+    schedule(slot.day, slot.time);
+    setModalOpen(false);
+  }
+
+  function handlePickCustom() {
+    showToast('Custom date & time picker — coming soon');
+  }
+
+  const previewProps = {
+    business,
+    caption: displayCaption,
+    hashtags,
+    imgRatio,
+    imgGen,
+  };
+
+  let mockup: React.ReactNode = null;
+  switch (preview) {
+    case 'ig':
+      mockup = <Instagram {...previewProps} />;
+      break;
+    case 'li':
+      mockup = <LinkedIn {...previewProps} />;
+      break;
+    case 'x':
+      mockup = <XPost {...previewProps} />;
+      break;
+    case 'tt':
+      mockup = <Vertical {...previewProps} variant="tt" />;
+      break;
+    case 'yt':
+      mockup = <Vertical {...previewProps} variant="yt" />;
+      break;
+    case 'fb':
+      mockup = <Facebook {...previewProps} />;
+      break;
+    default:
+      mockup = <Instagram {...previewProps} />;
+  }
+
+  const platsLabel = plats
+    .map((k) => SEED.platforms.find((p) => p.id === k)?.name ?? k)
+    .join(', ');
+
+  return (
+    <div
+      className="flex w-[344px] shrink-0 flex-col bg-[var(--surface)] border-l border-[var(--border)]"
+      style={{ height: '100%' }}
+    >
+      {/* Header: platform tabs + LIVE indicator */}
+      <div
+        className="flex items-center gap-[5px] border-b border-[var(--border-hairline)]"
+        style={{ padding: '12px 16px 10px' }}
+      >
+        {SEED.platforms.map((p) => {
+          const active = preview === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              title={p.name}
+              onClick={() => setPreview(p.id)}
+              className="grid shrink-0 place-items-center transition-colors duration-150"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 9,
+                background: active ? p.color : '#fff',
+                border: `1px solid ${active ? p.color : '#e3e9e8'}`,
+              }}
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke={active ? '#ffffff' : '#647070'}
+                strokeWidth={1.2}
+                strokeLinejoin="round"
+              >
+                <path d={p.glyph} />
+              </svg>
+            </button>
+          );
+        })}
+        <span
+          className="ml-auto"
+          style={{
+            fontFamily: "'Geist Mono', monospace",
+            fontSize: 8.5,
+            letterSpacing: '.1em',
+            color: 'var(--ink-muted)',
+          }}
+        >
+          LIVE
+        </span>
+        <span
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: '50%',
+            background: 'var(--success)',
+            animation: 'pulseDot 2s infinite',
+          }}
+        />
+      </div>
+
+      {/* Body: mockup */}
+      <div
+        className="flex flex-1 items-start justify-center overflow-auto"
+        style={{ background: '#eef2f2', padding: '18px 16px', minHeight: 0 }}
+      >
+        {mockup}
+      </div>
+
+      {/* Footer */}
+      <div
+        className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface)]"
+        style={{ padding: '12px 16px' }}
+      >
+        <div className="flex items-center text-[11px] text-[var(--ink-muted)]">
+          <span className="min-w-0 flex-1 truncate">
+            Best for {platform?.name ?? preview}:{' '}
+            <span className="font-semibold text-[var(--accent)]">Tomorrow 09:30</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleAddToCampaign}
+            className="ml-auto shrink-0 font-semibold text-[var(--accent)] hover:opacity-80"
+          >
+            + Campaign
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-[7px]">
+          <button
+            type="button"
+            onClick={handleSave}
+            className="text-center font-semibold transition-colors duration-150"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: 'var(--ink-secondary)',
+              background: 'var(--bg)',
+            }}
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenSchedule}
+            className="text-center font-semibold transition-colors duration-150"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: 'var(--accent)',
+              border: '1px solid rgba(11,126,133,.4)',
+            }}
+          >
+            Schedule
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handlePublish}
+          className="text-center font-semibold transition-colors duration-150"
+          style={{
+            padding: 10,
+            borderRadius: 11,
+            fontSize: 12.5,
+            color: '#f3f6f6',
+            background: 'var(--accent)',
+            boxShadow: '0 2px 10px rgba(11,126,133,.3)',
+          }}
+        >
+          Publish now
+        </button>
+      </div>
+
+      {/* Schedule modal */}
+      <Modal
+        open={modalOpen}
+        onOpenChange={setModalOpen}
+        title="Schedule post"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleConfirmSchedule}>
+              Confirm schedule
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-[13px]">
+          <div
+            className="flex items-center gap-2 text-[11.5px] text-[var(--ink-secondary)]"
+            style={{ background: 'var(--bg)', borderRadius: 10, padding: '8px 11px' }}
+          >
+            <span className="font-semibold text-[var(--ink)]">{business?.name}</span>
+            <span>·</span>
+            <span>{platsLabel}</span>
+          </div>
+
+          <div className="flex flex-col gap-[7px]">
+            {SCHEDULE_SLOTS.map((slot) => {
+              const active = selectedSlot === slot.key;
+              return (
+                <button
+                  key={slot.key}
+                  type="button"
+                  onClick={() => setSelectedSlot(slot.key)}
+                  className="flex items-center gap-[10px] text-left transition-colors duration-150"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 11,
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                    background: active ? 'rgba(11,126,133,.06)' : 'var(--surface)',
+                  }}
+                >
+                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">{slot.label}</span>
+                  {slot.tag ? (
+                    <span
+                      className="font-semibold text-[var(--accent)]"
+                      style={{
+                        fontSize: 9.5,
+                        background: 'rgba(11,126,133,.1)',
+                        borderRadius: 999,
+                        padding: '2px 8px',
+                      }}
+                    >
+                      {slot.tag}
+                    </span>
+                  ) : null}
+                  {active ? (
+                    <span className="ml-auto text-[13px] font-semibold text-[var(--accent)]">✓</span>
+                  ) : null}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={handlePickCustom}
+              className="text-center transition-colors duration-150"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 11,
+                border: '1px dashed var(--ink-faint)',
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+              }}
+            >
+              Pick a custom date &amp; time…
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+export default PreviewPanel;

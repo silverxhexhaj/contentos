@@ -1,0 +1,90 @@
+/* ContentOS — "Porcelain" design system tokens */
+
+:root {
+  --bg: #f3f6f6;
+  --surface: #ffffff;
+  --surface-blur: rgba(255, 255, 255, 0.72);
+  --ink: #0b0f10;
+  --ink-secondary: #4f5a5b;
+  --ink-muted: #647070;
+  --ink-faint: #c3cccb;
+  --border-strong: #d7dedd;
+  --border: #e7eded;
+  --border-hairline: #eef2f2;
+  --accent: #0b7e85;
+  --accent-hover: #096b71;
+  --accent-on-dark: #4fd1c5;
+  --success: #15803d;
+  --danger: #b91c1c;
+  --warning: #a16207;
+  --dark-block: #0b0f10;
+
+  /* status pills */
+  --status-idea-bg: #eef1f1;
+  --status-idea-c: #647070;
+  --status-draft-bg: #fdf4e3;
+  --status-draft-c: #a16207;
+  --status-progress-bg: #f1ecfb;
+  --status-progress-c: #7c3aed;
+  --status-ready-bg: #eaf1fb;
+  --status-ready-c: #2b5fb8;
+  --status-scheduled-bg: #e3f0f0;
+  --status-scheduled-c: #0b7e85;
+  --status-published-bg: #e9f6ee;
+  --status-published-c: #15803d;
+  --status-failed-bg: #fdecec;
+  --status-failed-c: #b91c1c;
+
+  /* radii */
+  --radius-card: 16px;
+  --radius-input: 11px;
+  --radius-pill: 999px;
+  --radius-modal: 20px;
+
+  /* shadows */
+  --shadow-card: 0 1px 2px rgba(11, 15, 16, 0.04), 0 8px 24px rgba(11, 15, 16, 0.04);
+  --shadow-hover: 0 2px 4px rgba(11, 15, 16, 0.05), 0 12px 28px rgba(11, 15, 16, 0.09);
+  --shadow-accent: 0 2px 10px rgba(11, 126, 133, 0.3);
+}
+
+.dark,
+[data-theme="dark"] {
+  --bg: #0d1011;
+  --surface: #161a1b;
+  --surface-blur: rgba(22, 26, 27, 0.72);
+  --ink: #eef2f2;
+  --ink-secondary: #b5c0c0;
+  --ink-muted: #8a9797;
+  --ink-faint: #3a4344;
+  --border-strong: #2a3233;
+  --border: #222a2b;
+  --border-hairline: #1a2122;
+  --accent: #12a2ab;
+  --accent-hover: #4fd1c5;
+  --accent-on-dark: #4fd1c5;
+  --success: #22c55e;
+  --danger: #f87171;
+  --warning: #facc15;
+  --dark-block: #000000;
+
+  /* status pills */
+  --status-idea-bg: #1c2223;
+  --status-idea-c: #8a9797;
+  --status-draft-bg: #2a2314;
+  --status-draft-c: #eab308;
+  --status-progress-bg: #24203a;
+  --status-progress-c: #a78bfa;
+  --status-ready-bg: #182437;
+  --status-ready-c: #6ba3f2;
+  --status-scheduled-bg: #142726;
+  --status-scheduled-c: #4fd1c5;
+  --status-published-bg: #142a1c;
+  --status-published-c: #4ade80;
+  --status-failed-bg: #2b1616;
+  --status-failed-c: #f87171;
+
+  /* shadows (deeper for dark surfaces) */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 28px rgba(0, 0, 0, 0.45);
+  --shadow-accent: 0 2px 10px rgba(18, 162, 171, 0.4);
+}

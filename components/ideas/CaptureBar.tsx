@@ -1,0 +1,130 @@
+'use client';
+
+import * as React from 'react';
+import { useIdeasStore } from '@/lib/store/ideasStore';
+import { useAppStore } from '@/lib/store/appStore';
+import { Button, cn } from '@/components/ui';
+import type { SeedIdea } from '@/lib/seed/types';
+
+let ideaCounter = 0;
+
+export function CaptureBar() {
+  const [text, setText] = React.useState('');
+  const addIdea = useIdeasStore((s) => s.addIdea);
+  const updateIdea = useIdeasStore((s) => s.updateIdea);
+  const workspace = useAppStore((s) => s.workspace);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const save = React.useCallback(() => {
+    const t = text.trim();
+    if (!t) {
+      showToast('Type an idea first');
+      return;
+    }
+
+    const biz = workspace === 'all' ? 'vento' : workspace;
+    ideaCounter += 1;
+    const id = `in${Date.now()}${ideaCounter}`;
+
+    const provisional: SeedIdea = {
+      id,
+      kind: 'note',
+      text: t,
+      src: 'Quick note · just now',
+      score: 79,
+      biz: biz as SeedIdea['biz'],
+      fmt: 'Post',
+      angle: 'AI is scoring this idea…',
+    };
+
+    addIdea(provisional);
+    setText('');
+    showToast('Saved — AI is scoring it…');
+
+    fetch('/api/ai/score-idea', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: t, businessId: biz }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          updateIdea(id, {
+            biz: data.biz,
+            score: data.score,
+            fmt: data.fmt,
+            angle: data.angle,
+          });
+        }
+      })
+      .catch(() => {
+        /* leave provisional idea as-is on failure */
+      });
+  }, [text, workspace, addIdea, updateIdea, showToast]);
+
+  const onAttach = React.useCallback(
+    (kind: string) => {
+      showToast(`${kind} attach — coming soon`);
+    },
+    [showToast]
+  );
+
+  return (
+    <div
+      className="flex items-center gap-2.5 bg-[var(--surface)]"
+      style={{
+        border: '1px solid rgba(11,126,133,.22)',
+        borderRadius: '16px',
+        boxShadow:
+          '0 0 0 4px rgba(11,126,133,.05), 0 8px 24px rgba(11,15,16,.05)',
+        padding: '12px 14px',
+      }}
+    >
+      <svg
+        width="15"
+        height="15"
+        viewBox="0 0 16 16"
+        fill="var(--accent)"
+        className="shrink-0"
+      >
+        <path d="M8 1.5 L9.6 6.4 L14.5 8 L9.6 9.6 L8 14.5 L6.4 9.6 L1.5 8 L6.4 6.4 Z" />
+      </svg>
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save();
+        }}
+        placeholder="Drop a thought, link, or observation — AI files and scores it…"
+        className="flex-1 border-none outline-none bg-transparent text-[13px] text-[var(--ink)]"
+      />
+      <button
+        type="button"
+        onClick={() => onAttach('Voice')}
+        className={cn(
+          'shrink-0 text-[10.5px] rounded-full px-2.5 py-[3px]',
+          'text-[var(--ink-muted)] border border-dashed border-[var(--ink-faint)]',
+          'hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors'
+        )}
+      >
+        + Voice
+      </button>
+      <button
+        type="button"
+        onClick={() => onAttach('Screenshot')}
+        className={cn(
+          'shrink-0 text-[10.5px] rounded-full px-2.5 py-[3px]',
+          'text-[var(--ink-muted)] border border-dashed border-[var(--ink-faint)]',
+          'hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors'
+        )}
+      >
+        + Screenshot
+      </button>
+      <Button size="sm" onClick={save} className="shrink-0">
+        Save idea
+      </Button>
+    </div>
+  );
+}
+
+export default CaptureBar;

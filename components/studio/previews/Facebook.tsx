@@ -1,0 +1,92 @@
+import type { PreviewProps } from './types';
+import { imgAreaBg } from './types';
+
+export function Facebook({ business, caption, imgGen }: PreviewProps) {
+  return (
+    <div
+      style={{
+        width: 300,
+        background: '#fff',
+        borderRadius: 12,
+        boxShadow: '0 2px 6px rgba(11,15,16,.06), 0 16px 40px rgba(11,15,16,.1)',
+        overflow: 'hidden',
+        fontFamily: "'Geist', sans-serif",
+        color: '#0b0f10',
+      }}
+    >
+      <div style={{ display: 'flex', gap: 9, padding: '11px 13px 7px', alignItems: 'center' }}>
+        <div
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: '50%',
+            background: business.color,
+            color: '#fff',
+            display: 'grid',
+            placeItems: 'center',
+            fontSize: 12,
+            fontWeight: 600,
+            flex: 'none',
+          }}
+        >
+          {business.short}
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 600 }}>{business.name}</div>
+          <div style={{ fontSize: 10, color: '#647070' }}>2h · Public</div>
+        </div>
+        <span style={{ marginLeft: 'auto', color: '#4f5a5b', fontWeight: 700, letterSpacing: 1, flex: 'none' }}>
+          ···
+        </span>
+      </div>
+
+      <div
+        style={{
+          padding: '0 13px 10px',
+          fontSize: 12.5,
+          lineHeight: 1.5,
+          whiteSpace: 'pre-wrap',
+          display: '-webkit-box',
+          WebkitLineClamp: 6,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {caption}
+      </div>
+
+      <div style={{ width: '100%', height: 170, background: imgAreaBg(business, imgGen) }} />
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          padding: '7px 13px',
+          fontSize: 10,
+          color: '#647070',
+          borderBottom: '1px solid #eef2f2',
+        }}
+      >
+        <span>👍 96</span>
+        <span style={{ marginLeft: 'auto' }}>14 comments · 6 shares</span>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-around',
+          padding: '7px 6px',
+          fontSize: 11,
+          fontWeight: 600,
+          color: '#4f5a5b',
+        }}
+      >
+        <span>Like</span>
+        <span>Comment</span>
+        <span>Share</span>
+      </div>
+    </div>
+  );
+}
+
+export default Facebook;
