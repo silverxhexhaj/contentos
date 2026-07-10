@@ -27,18 +27,24 @@ export default function PostDrawer() {
   const open = Boolean(drawerPostId && post);
 
   const generation = post ? SEED.generations[post.biz] : undefined;
-  const captionPreview = generation?.short ?? generation?.cap ?? '';
+  // Prefer the post's own saved content; seed generations are only a fallback
+  // for demo posts that predate content persistence.
+  const captionPreview = post?.caption ?? generation?.short ?? generation?.cap ?? '';
 
   function handleEditInStudio() {
     if (!post) return;
+    const caption = post.caption ?? generation?.cap ?? '';
     loadStudio({
       biz: post.biz,
       plats: [post.pl],
       generated: true,
       generating: false,
       version: 1,
-      caption: generation?.cap ?? '',
-      captionLive: generation?.cap ?? '',
+      caption,
+      captionLive: caption,
+      ...(post.hook ? { hooks: [post.hook], hookIdx: 0 } : {}),
+      ...(post.hashtags?.length ? { hashtags: post.hashtags } : {}),
+      ...(post.cta ? { ctaLine: post.cta } : {}),
     });
     closeDrawer();
     router.push('/create');

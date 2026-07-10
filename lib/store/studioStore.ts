@@ -156,6 +156,12 @@ function buildPostFromState(
     camp: state.campaign === 'None' ? '' : state.campaign,
     er: '',
     reach: '',
+    // Persist the generated content so the drawer / Edit in Studio can
+    // rehydrate this exact post instead of falling back to seed demo copy.
+    hook: state.hooks[state.hookIdx] || undefined,
+    caption: state.captionLive || undefined,
+    hashtags: state.hashtags.length ? state.hashtags : undefined,
+    cta: state.ctaLine || undefined,
   };
 }
 

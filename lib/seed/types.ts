@@ -68,6 +68,11 @@ export interface SeedPost {
   er: string;
   /** Reach, may be empty string */
   reach: string;
+  /** Generated content — absent on seeded demo posts, present on studio-created posts */
+  hook?: string;
+  caption?: string;
+  hashtags?: string[];
+  cta?: string;
 }
 
 // ---- SKILLS ----

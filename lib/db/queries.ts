@@ -268,6 +268,10 @@ export function postRowToApp(row: DbPost): SeedPost {
     camp: row.camp ?? "",
     er: row.er ?? "",
     reach: row.reach ?? "",
+    hook: row.hook ?? undefined,
+    caption: row.caption ?? undefined,
+    hashtags: row.hashtags.length ? row.hashtags : undefined,
+    cta: row.cta ?? undefined,
   };
 }
 
@@ -286,10 +290,10 @@ export function appPostToRow(
     day: post.day,
     time: post.time,
     title: post.title,
-    hook: null,
-    caption: null,
-    hashtags: [],
-    cta: null,
+    hook: post.hook ?? null,
+    caption: post.caption ?? null,
+    hashtags: post.hashtags ?? [],
+    cta: post.cta ?? null,
     camp: post.camp,
     er: post.er,
     reach: post.reach,
