@@ -1,7 +1,9 @@
 'use client';
 
+import { useMemo } from 'react';
 import { SEED } from '@/lib/seed';
 import type { BizId, PlatformId } from '@/lib/seed/types';
+import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
 import { Chip, cn } from '@/components/ui';
 
 export function FilterRow({
@@ -19,7 +21,12 @@ export function FilterRow({
   onCal: number;
   unsched: number;
 }) {
-  const businesses = Object.values(SEED.businesses);
+  // DB-backed businesses (includes user-created); seed as pre-hydration fallback.
+  const bizMap = useBusinessStore((s) => s.businesses);
+  const businesses = useMemo(() => {
+    const ids = orderedBusinessIds(bizMap);
+    return ids.length ? ids.map((id) => bizMap[id]) : Object.values(SEED.businesses);
+  }, [bizMap]);
 
   return (
     <div
