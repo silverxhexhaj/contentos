@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 export type Business = {
   id: string;
@@ -32,27 +33,50 @@ type AppState = {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const useAppStore = create<AppState>((set, get) => ({
-  workspace: 'vento',
-  lastBiz: 'vento',
-  scope: 'current',
-  theme: 'light',
-  toast: '',
-  setWorkspace: (id) => set({ workspace: id, lastBiz: id, scope: 'current' }),
-  setScope: (s) => set({ scope: s }),
-  toggleTheme: () => {
-    const next: Theme = get().theme === 'light' ? 'dark' : 'light';
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.theme = next;
-      document.documentElement.classList.toggle('dark', next === 'dark');
+/** Reflect the current theme onto <html> (data-theme + `.dark`). */
+function applyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+}
+
+export const useAppStore = create<AppState>()(
+  persist(
+    (set, get) => ({
+      workspace: 'vento',
+      lastBiz: 'vento',
+      scope: 'current',
+      theme: 'light',
+      toast: '',
+      setWorkspace: (id) => set({ workspace: id, lastBiz: id, scope: 'current' }),
+      setScope: (s) => set({ scope: s }),
+      toggleTheme: () => {
+        const next: Theme = get().theme === 'light' ? 'dark' : 'light';
+        applyTheme(next);
+        set({ theme: next });
+      },
+      showToast: (msg) => {
+        if (toastTimer) clearTimeout(toastTimer);
+        set({ toast: msg });
+        toastTimer = setTimeout(() => {
+          set({ toast: '' });
+        }, 2400);
+      },
+    }),
+    {
+      name: 'contentos-app',
+      storage: createJSONStorage(() => localStorage),
+      // Only persist user-selected preferences; `toast` is ephemeral UI state.
+      partialize: (s) => ({
+        workspace: s.workspace,
+        lastBiz: s.lastBiz,
+        scope: s.scope,
+        theme: s.theme,
+      }),
+      // Re-apply the restored theme to <html> once the persisted value loads.
+      onRehydrateStorage: () => (state) => {
+        if (state) applyTheme(state.theme);
+      },
     }
-    set({ theme: next });
-  },
-  showToast: (msg) => {
-    if (toastTimer) clearTimeout(toastTimer);
-    set({ toast: msg });
-    toastTimer = setTimeout(() => {
-      set({ toast: '' });
-    }, 2400);
-  },
-}));
+  )
+);

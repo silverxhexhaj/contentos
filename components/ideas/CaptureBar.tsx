@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useIdeasStore } from '@/lib/store/ideasStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
 import { Button, cn } from '@/components/ui';
 import type { SeedIdea } from '@/lib/seed/types';
 
@@ -12,6 +13,7 @@ export function CaptureBar() {
   const [text, setText] = React.useState('');
   const addIdea = useIdeasStore((s) => s.addIdea);
   const updateIdea = useIdeasStore((s) => s.updateIdea);
+  const businesses = useBusinessStore((s) => s.businesses);
   const workspace = useAppStore((s) => s.workspace);
   const showToast = useAppStore((s) => s.showToast);
 
@@ -22,7 +24,15 @@ export function CaptureBar() {
       return;
     }
 
-    const biz = workspace === 'all' ? 'vento' : workspace;
+    // The user's real businesses, so AI scoring can file the idea into any
+    // workspace (including ones created after seed), not just the SEED four.
+    const bizOptions = orderedBusinessIds(businesses)
+      .map((id) => businesses[id])
+      .filter(Boolean)
+      .map((b) => ({ id: b.id, name: b.name, industry: b.industry }));
+
+    const fallbackBiz = bizOptions[0]?.id ?? 'vento';
+    const biz = workspace === 'all' ? fallbackBiz : workspace;
     ideaCounter += 1;
     const id = `in${Date.now()}${ideaCounter}`;
 
@@ -44,7 +54,7 @@ export function CaptureBar() {
     fetch('/api/ai/score-idea', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: t, businessId: biz }),
+      body: JSON.stringify({ text: t, businessId: biz, businesses: bizOptions }),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -60,7 +70,7 @@ export function CaptureBar() {
       .catch(() => {
         /* leave provisional idea as-is on failure */
       });
-  }, [text, workspace, addIdea, updateIdea, showToast]);
+  }, [text, workspace, businesses, addIdea, updateIdea, showToast]);
 
   const onAttach = React.useCallback(
     (kind: string) => {

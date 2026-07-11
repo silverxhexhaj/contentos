@@ -3,6 +3,7 @@
 import * as React from 'react';
 import type { SeedMedia } from '@/lib/seed/types';
 import { SEED } from '@/lib/seed';
+import { useBusinessStore } from '@/lib/store/businessStore';
 
 export interface MediaCardProps {
   media: SeedMedia;
@@ -12,19 +13,25 @@ export interface MediaCardProps {
 }
 
 export function MediaCard({ media, fav, onToggleFav, onUse }: MediaCardProps) {
-  const biz = SEED.businesses[media.biz];
-  const thumbPair = SEED.thumbs[media.biz];
+  // Resolve from the DB-backed store (has user-created businesses) then SEED.
+  const biz =
+    useBusinessStore((s) => s.businesses[media.biz]) ?? SEED.businesses[media.biz];
+  const bizColor = biz?.color ?? '#3f4a54';
+  const bizShort = biz?.short ?? '';
+  const thumbPair = SEED.thumbs[media.biz] ?? [bizColor, bizColor];
+
+  const isImageUpload = !!media.url && media.kind !== 'Video';
 
   let thumbBg: string;
   if (media.kind === 'Logo') {
-    thumbBg = biz.color;
+    thumbBg = bizColor;
   } else if (media.kind === 'AI') {
     thumbBg = 'repeating-linear-gradient(45deg, #cfe5e4 0 6px, #dcecea 6px 12px)';
   } else {
     thumbBg = `repeating-linear-gradient(45deg, ${thumbPair[0]} 0 6px, ${thumbPair[1]} 6px 12px)`;
   }
 
-  const mark = media.kind === 'Video' ? '▶' : media.kind === 'Logo' ? biz.short : '';
+  const mark = media.kind === 'Video' ? '▶' : media.kind === 'Logo' ? bizShort : '';
 
   return (
     <div
@@ -44,6 +51,20 @@ export function MediaCard({ media, fav, onToggleFav, onUse }: MediaCardProps) {
           placeItems: 'center',
         }}
       >
+        {isImageUpload ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={media.url}
+            alt={media.title}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+            }}
+          />
+        ) : null}
         <span
           className="font-mono uppercase"
           style={{
@@ -108,7 +129,7 @@ export function MediaCard({ media, fav, onToggleFav, onUse }: MediaCardProps) {
               width: 11,
               height: 11,
               borderRadius: 4,
-              background: biz.color,
+              background: bizColor,
               flexShrink: 0,
             }}
           />

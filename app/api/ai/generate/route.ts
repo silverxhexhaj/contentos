@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { SEED } from '@/lib/seed';
 import type { GenerateRequest, GenerateResponse } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
+import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { composeBrandPrompt } from '@/lib/ai/composeBrandPrompt';
 
 function firstLine(text: string): string {
@@ -90,11 +91,12 @@ export async function POST(req: Request) {
   try {
     body = (await req.json()) as GenerateRequest;
 
-    if (!hasAnthropicKey()) {
+    if (!hasAnthropicKey() || !withinBudget()) {
       return NextResponse.json(normalizeGenerateResponse(undefined, body.businessId));
     }
 
-    const client = new Anthropic();
+    const client = createClient();
+    const model = resolveModel(body.model);
     const system = composeBrandPrompt(body);
     const userMessage =
       body.prompt && body.prompt.trim()
@@ -105,13 +107,15 @@ export async function POST(req: Request) {
     // `temperature` parameter — passing it returns a 400. The creativity slider
     // is retained in the UI but not sent as temperature.
     const response = await client.messages.create({
-      model: resolveModel(body.model),
+      model,
       max_tokens: 2048,
       system,
       messages: [{ role: 'user', content: userMessage }],
       tools: [EMIT_CONTENT_TOOL],
       tool_choice: { type: 'tool', name: 'emit_content' },
     });
+
+    recordUsage('generate', model, response.usage);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'

@@ -25,6 +25,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      // The persisted theme is applied to <html> (data-theme + `.dark`) on the
+      // client before/right after hydration — intentional and expected to differ
+      // from the server markup, so suppress the resulting attribute warning.
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>

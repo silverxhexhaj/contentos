@@ -3,6 +3,7 @@ import type {
   Account,
   DbBusiness,
   DbIdea,
+  DbMedia,
   DbPost,
   HashtagGroup,
   Offer,
@@ -18,6 +19,7 @@ import type {
   PlatformId,
   SeedBusiness,
   SeedIdea,
+  SeedMedia,
   SeedPost,
 } from "@/lib/seed/types";
 
@@ -99,6 +101,20 @@ interface IdeaRow {
   created_at: string;
 }
 
+interface MediaRow {
+  id: string;
+  user_id: string;
+  biz: string | null;
+  kind: string | null;
+  title: string | null;
+  tag: string | null;
+  storage_path: string | null;
+  url: string | null;
+  mime: string | null;
+  size_bytes: number | null;
+  created_at: string;
+}
+
 // ---------------------------------------------------------------------------
 // Row -> domain-type mappers (DB row -> DbBusiness/DbPost/DbIdea)
 // ---------------------------------------------------------------------------
@@ -169,6 +185,22 @@ function mapIdea(row: IdeaRow): DbIdea {
     score: row.score,
     fmt: row.fmt,
     angle: row.angle,
+    createdAt: row.created_at,
+  };
+}
+
+function mapMedia(row: MediaRow): DbMedia {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    biz: row.biz,
+    kind: row.kind,
+    title: row.title,
+    tag: row.tag,
+    storagePath: row.storage_path,
+    url: row.url,
+    mime: row.mime,
+    sizeBytes: row.size_bytes,
     createdAt: row.created_at,
   };
 }
@@ -332,6 +364,39 @@ export function appIdeaToRow(
   };
 }
 
+/** `DbMedia` -> the app's `SeedMedia` shape. */
+export function mediaRowToApp(row: DbMedia): SeedMedia {
+  return {
+    id: row.id,
+    biz: (row.biz ?? "personal") as BizId,
+    kind: row.kind ?? "Image",
+    title: row.title ?? "Untitled",
+    tag: row.tag ?? "asset",
+    url: row.url ?? undefined,
+    storagePath: row.storagePath ?? undefined,
+  };
+}
+
+/** The app's `SeedMedia` shape -> a row suitable for insert/upsert into `media`. */
+export function appMediaToRow(
+  media: SeedMedia,
+  userId: string,
+  extra: { mime?: string; sizeBytes?: number } = {}
+): Omit<MediaRow, "created_at"> {
+  return {
+    id: media.id,
+    user_id: userId,
+    biz: media.biz,
+    kind: media.kind,
+    title: media.title,
+    tag: media.tag,
+    storage_path: media.storagePath ?? null,
+    url: media.url ?? null,
+    mime: extra.mime ?? null,
+    size_bytes: extra.sizeBytes ?? null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Query helpers
 // ---------------------------------------------------------------------------
@@ -439,4 +504,65 @@ export async function upsertIdea(
 export async function deleteIdea(client: SupabaseClient, id: string): Promise<void> {
   const { error } = await client.from("idea").delete().eq("id", id);
   if (error) throw error;
+}
+
+/** Media assets for the current user, newest first. */
+export async function getMedia(client: SupabaseClient): Promise<DbMedia[]> {
+  const { data, error } = await client
+    .from("media")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data as MediaRow[]).map(mapMedia);
+}
+
+/** Insert or update a media asset (keyed by `id`). */
+export async function upsertMedia(
+  client: SupabaseClient,
+  media: SeedMedia,
+  userId: string,
+  extra: { mime?: string; sizeBytes?: number } = {}
+): Promise<DbMedia> {
+  const row = appMediaToRow(media, userId, extra);
+  const { data, error } = await client
+    .from("media")
+    .upsert(row, { onConflict: "id" })
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return mapMedia(data as MediaRow);
+}
+
+/** Delete a media asset by id (row only; caller removes the storage object). */
+export async function deleteMedia(client: SupabaseClient, id: string): Promise<void> {
+  const { error } = await client.from("media").delete().eq("id", id);
+  if (error) throw error;
+}
+
+/**
+ * Upload a file to the `media` bucket under the user's folder and return the
+ * object path + public URL. Path is `<userId>/<mediaId>.<ext>`.
+ */
+export async function uploadMediaFile(
+  client: SupabaseClient,
+  file: File,
+  userId: string,
+  mediaId: string
+): Promise<{ storagePath: string; url: string }> {
+  const extFromName = file.name.includes(".") ? file.name.split(".").pop() : undefined;
+  const extFromType = file.type.includes("/") ? file.type.split("/").pop() : undefined;
+  const ext = (extFromName || extFromType || "bin").toLowerCase();
+  const storagePath = `${userId}/${mediaId}.${ext}`;
+
+  const { error } = await client.storage.from("media").upload(storagePath, file, {
+    cacheControl: "3600",
+    upsert: true,
+    contentType: file.type || undefined,
+  });
+  if (error) throw error;
+
+  const { data } = client.storage.from("media").getPublicUrl(storagePath);
+  return { storagePath, url: data.publicUrl };
 }

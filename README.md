@@ -31,6 +31,33 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+ContentOS deploys as a standard Next.js app on [Vercel](https://vercel.com/new).
+Before the first production deploy:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **Apply the database migrations** to your Supabase project — run every file in
+   `supabase/migrations/` in order (see `supabase/README.md`). `0002_media.sql`
+   also provisions the public `media` Storage bucket that uploads depend on.
+2. **Set the environment variables** in the Vercel project settings (Production
+   and Preview). Mirror `.env.local.example`:
+   - `ANTHROPIC_API_KEY`
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-only)
+   - `AI_MONTHLY_BUDGET_USD` (optional cost ceiling — see below)
+3. **Add the deployed origin** to Supabase Auth → URL Configuration (Site URL +
+   redirect URLs) so email auth works from the production domain.
+4. Deploy. Verify the core loop: sign up → seed → generate in Create Studio →
+   schedule → the post lands on the calendar.
+
+### AI cost guardrails & retries
+
+The AI routes (`generate`, `transform`, `score-idea`, `tag-media`) share
+`lib/ai/client.ts`, which:
+
+- retries transient Anthropic errors (429/5xx/network) with exponential backoff
+  and bounds each request with a timeout;
+- logs per-call token usage and an estimated USD cost;
+- enforces `AI_MONTHLY_BUDGET_USD` — once the running spend estimate for a server
+  process crosses the ceiling, routes return their canned fallbacks instead of
+  spending more. (The estimate is per-process/in-memory; a multi-instance
+  deployment would back this with a shared store for a hard global cap.)

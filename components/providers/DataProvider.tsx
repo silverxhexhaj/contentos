@@ -6,13 +6,16 @@ import {
   getBusinesses,
   getPosts,
   getIdeas,
+  getMedia,
   businessRowToApp,
   postRowToApp,
   ideaRowToApp,
+  mediaRowToApp,
 } from '@/lib/db/queries';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { usePostsStore } from '@/lib/store/postsStore';
 import { useIdeasStore } from '@/lib/store/ideasStore';
+import { useMediaStore } from '@/lib/store/mediaStore';
 import { useAppStore } from '@/lib/store/appStore';
 
 export default function DataProvider({ children }: { children: React.ReactNode }) {
@@ -41,15 +44,22 @@ export default function DataProvider({ children }: { children: React.ReactNode }
           console.error('Failed to seed demo data', err);
         }
 
-        const [businessRows, postRows, ideaRows] = await Promise.all([
+        const [businessRows, postRows, ideaRows, mediaRows] = await Promise.all([
           getBusinesses(supabase),
           getPosts(supabase),
           getIdeas(supabase),
+          getMedia(supabase).catch((err) => {
+            // The media table ships in migration 0002 — tolerate its absence so
+            // the rest of the workspace still loads on an un-migrated DB.
+            console.error('Failed to load media (is migration 0002 applied?)', err);
+            return [];
+          }),
         ]);
 
         useBusinessStore.getState().hydrate(businessRows.map(businessRowToApp), user.id);
         usePostsStore.getState().hydrate(postRows.map(postRowToApp), user.id);
         useIdeasStore.getState().hydrate(ideaRows.map(ideaRowToApp), user.id);
+        useMediaStore.getState().hydrate(mediaRows.map(mediaRowToApp), user.id);
       } catch (err) {
         console.error('Failed to hydrate workspace data', err);
         useAppStore.getState().showToast('Could not load your workspace data');

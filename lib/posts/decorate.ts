@@ -2,7 +2,15 @@
 // the prototype's decorate() (ContentOS.dc.html ~1433-1439).
 
 import { SEED } from '@/lib/seed';
-import type { BizId, PlatformId, SeedPost, SeedPlatform, SeedStatus } from '@/lib/seed/types';
+import { useBusinessStore } from '@/lib/store/businessStore';
+import type {
+  BizId,
+  PlatformId,
+  SeedBusiness,
+  SeedPost,
+  SeedPlatform,
+  SeedStatus,
+} from '@/lib/seed/types';
 
 export function platformMeta(pl: PlatformId | string): SeedPlatform | undefined {
   return SEED.platforms.find((p) => p.id === pl);
@@ -12,10 +20,19 @@ export function statusMeta(status: string): SeedStatus | undefined {
   return SEED.statuses.find((s) => s.id === status);
 }
 
+/**
+ * Resolve a business by id, preferring the live DB-backed store (which holds
+ * user-created businesses too) and falling back to SEED. Without this,
+ * new-business posts show their raw slug and a gray thumbnail.
+ */
+function resolveBusiness(biz: BizId | string): SeedBusiness | undefined {
+  return useBusinessStore.getState().businesses[biz as BizId] ?? SEED.businesses[biz as BizId];
+}
+
 function thumbPair(biz: BizId | string): [string, string] {
   const pair = (SEED.thumbs as Record<string, [string, string]>)[biz];
   if (pair) return pair;
-  const color = SEED.businesses[biz as BizId]?.color ?? '#e5e7eb';
+  const color = resolveBusiness(biz)?.color ?? '#e5e7eb';
   return [color, color];
 }
 
@@ -36,7 +53,7 @@ export interface DecoratedPost extends SeedPost {
 
 export function decoratePost(post: SeedPost): DecoratedPost {
   const platform = platformMeta(post.pl);
-  const business = SEED.businesses[post.biz];
+  const business = resolveBusiness(post.biz);
   const status = statusMeta(post.status);
   const [c1, c2] = thumbPair(post.biz);
 

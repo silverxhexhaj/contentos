@@ -157,3 +157,24 @@ export interface DbIdea {
 
   createdAt: string;
 }
+
+// ---------------------------------------------------------------------------
+// media
+// ---------------------------------------------------------------------------
+
+export interface DbMedia {
+  id: string;
+  userId: string;
+  biz: string | null;
+
+  kind: string | null;
+  title: string | null;
+  tag: string | null;
+
+  storagePath: string | null;
+  url: string | null;
+  mime: string | null;
+  sizeBytes: number | null;
+
+  createdAt: string;
+}

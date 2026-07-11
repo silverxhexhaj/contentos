@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { SEED } from '@/lib/seed';
 import { useAppStore } from '@/lib/store/appStore';
 import { usePostsStore } from '@/lib/store/postsStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { decoratePost } from '@/lib/posts/decorate';
 import { Card, Eyebrow, SegmentedTabs } from '@/components/ui';
 import { ReachChart } from '@/components/analytics/ReachChart';
@@ -36,6 +37,7 @@ export default function AnalyticsPage() {
   const workspaceBiz = useAppStore((s) => s.workspace);
   const appScope = useAppStore((s) => s.scope);
   const posts = usePostsStore((s) => s.posts);
+  const wsBiz = useBusinessStore((s) => s.businesses[workspaceBiz]);
   const [range, setRange] = useState<'7d' | '28d' | '90d'>('28d');
 
   const workspace = appScope === 'all' ? 'all' : workspaceBiz;
@@ -43,7 +45,7 @@ export default function AnalyticsPage() {
   const scopeLabel =
     workspace === 'all'
       ? 'All businesses'
-      : SEED.businesses[workspace as keyof typeof SEED.businesses]?.name ?? workspace;
+      : wsBiz?.name ?? SEED.businesses[workspace as keyof typeof SEED.businesses]?.name ?? workspace;
 
   const kpis =
     SEED.analytics.kpis[workspace as keyof typeof SEED.analytics.kpis] ?? SEED.analytics.kpis.all;

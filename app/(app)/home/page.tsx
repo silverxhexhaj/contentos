@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store/appStore';
 import { usePostsStore } from '@/lib/store/postsStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { useStudioStore, type StudioState } from '@/lib/store/studioStore';
 import { decoratePost } from '@/lib/posts/decorate';
 import { SEED } from '@/lib/seed';
@@ -29,6 +30,7 @@ export default function HomePage() {
   const workspace = useAppStore((s) => s.workspace);
   const scope = useAppStore((s) => s.scope);
   const posts = usePostsStore((s) => s.posts);
+  const wsBiz = useBusinessStore((s) => s.businesses[workspace as BizId]);
   const loadStudio = useStudioStore((s) => s.loadStudio);
 
   const isAll = scope === 'all';
@@ -48,7 +50,7 @@ export default function HomePage() {
 
   const weekPosts = useMemo(() => scopedPosts.filter((p) => p.day >= 6 && p.day <= 12), [scopedPosts]);
 
-  const wsBizName = SEED.businesses[workspace as BizId]?.name ?? workspace;
+  const wsBizName = wsBiz?.name ?? SEED.businesses[workspace as BizId]?.name ?? workspace;
   const homeContext = `Thursday, July 10 · ${todayPosts.length}${
     todayPosts.length === 1 ? ' post' : ' posts'
   } going out today${isAll ? ' across all businesses' : ` for ${wsBizName}`}`;

@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { SEED } from '@/lib/seed';
 import type { TransformRequest, TransformResponse, TransformKind } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
+import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 
 function fallbackTransform(caption: string, kind: TransformKind, businessId: string): string {
   const generations = SEED.generations as Record<string, (typeof SEED.generations)['vento']>;
@@ -57,22 +58,25 @@ export async function POST(req: Request) {
   try {
     body = (await req.json()) as TransformRequest;
 
-    if (!hasAnthropicKey()) {
+    if (!hasAnthropicKey() || !withinBudget()) {
       const result: TransformResponse = {
         caption: fallbackTransform(body.caption, body.kind, body.businessId),
       };
       return NextResponse.json(result);
     }
 
-    const client = new Anthropic();
+    const client = createClient();
+    const model = resolveModel('Claude Sonnet 4.5');
     const system = systemInstructionFor(body.kind, body.language);
 
     const response = await client.messages.create({
-      model: resolveModel('Claude Sonnet 4.5'),
+      model,
       max_tokens: 1024,
       system,
       messages: [{ role: 'user', content: body.caption }],
     });
+
+    recordUsage('transform', model, response.usage);
 
     const textBlock = response.content.find(
       (block): block is Anthropic.TextBlock => block.type === 'text'

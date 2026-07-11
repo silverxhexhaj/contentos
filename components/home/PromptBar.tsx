@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStudioStore, type StudioState } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 
@@ -14,7 +15,8 @@ export default function PromptBar() {
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const showToast = useAppStore((s) => s.showToast);
   const bizId = useAppStore((s) => (s.scope === 'all' ? s.lastBiz : s.workspace)) as BizId;
-  const bizName = SEED.businesses[bizId]?.name ?? bizId;
+  const storeBiz = useBusinessStore((s) => s.businesses[bizId]);
+  const bizName = storeBiz?.name ?? SEED.businesses[bizId]?.name ?? bizId;
   const [value, setValue] = useState('');
 
   const submit = () => {

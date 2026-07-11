@@ -107,13 +107,18 @@ export interface SeedIdea {
 }
 
 // ---- MEDIA ----
-// Prototype fields: t (title)
+// Prototype fields: t (title). Seeded demo assets have no url (render as
+// gradient placeholders); user-uploaded assets carry a real url + storagePath.
 export interface SeedMedia {
   id: string;
   biz: BizId;
   kind: string;
   title: string;
   tag: string;
+  /** Public URL for an uploaded asset (absent on seeded placeholders). */
+  url?: string;
+  /** Object path within the `media` storage bucket (uploaded assets only). */
+  storagePath?: string;
 }
 
 // ---- GEN (per-business generated content) ----

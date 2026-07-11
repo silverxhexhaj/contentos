@@ -2,11 +2,12 @@
 
 ## Applying migrations
 
-Migrations live in `supabase/migrations/`. Apply `0001_init.sql` using either:
+Migrations live in `supabase/migrations/` and are applied in order. Apply each
+using either:
 
 **Option A — Supabase SQL editor**
 Open your project's SQL editor at https://app.supabase.com, paste the contents of
-`supabase/migrations/0001_init.sql`, and run it.
+the migration file, and run it.
 
 **Option B — Supabase CLI**
 ```bash
@@ -14,9 +15,14 @@ supabase link --project-ref <your-project-ref>
 supabase db push
 ```
 
-This creates the six core tables (`business`, `post`, `idea`, `skill`, `media_asset`,
-`campaign`), enables Row Level Security with owner-scoped policies, and adds the
-supporting indexes and `updated_at` trigger.
+Migrations (idempotent — safe to re-run):
+
+- `0001_init.sql` — core tables `business`, `post`, `idea` with owner-scoped Row
+  Level Security policies, indexes, and the `updated_at` trigger.
+- `0002_media.sql` — the `media` table plus a public Storage bucket (`media`) for
+  uploaded assets, with RLS on both the table and `storage.objects` (per-user
+  folder isolation). Required for the Media Library upload feature; until it's
+  applied, the app tolerates its absence and shows only the demo placeholders.
 
 ## Seeding
 
