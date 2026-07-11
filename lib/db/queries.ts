@@ -81,6 +81,7 @@ interface PostRow {
   caption: string | null;
   hashtags: string[];
   cta: string | null;
+  image_url: string | null;
   camp: string | null;
   er: string | null;
   reach: string | null;
@@ -166,6 +167,7 @@ function mapPost(row: PostRow): DbPost {
     caption: row.caption,
     hashtags: row.hashtags ?? [],
     cta: row.cta,
+    imageUrl: row.image_url,
     camp: row.camp,
     er: row.er,
     reach: row.reach,
@@ -304,6 +306,7 @@ export function postRowToApp(row: DbPost): SeedPost {
     caption: row.caption ?? undefined,
     hashtags: row.hashtags.length ? row.hashtags : undefined,
     cta: row.cta ?? undefined,
+    imageUrl: row.imageUrl ?? undefined,
   };
 }
 
@@ -326,6 +329,7 @@ export function appPostToRow(
     caption: post.caption ?? null,
     hashtags: post.hashtags ?? [],
     cta: post.cta ?? null,
+    image_url: post.imageUrl ?? null,
     camp: post.camp,
     er: post.er,
     reach: post.reach,

@@ -35,6 +35,7 @@ export function PreviewPanel() {
   const hashtags = useStudioStore((s) => s.hashtags);
   const imgRatio = useStudioStore((s) => s.imgRatio);
   const imgGen = useStudioStore((s) => s.imgGen);
+  const imgUrl = useStudioStore((s) => s.imgUrl);
   const generated = useStudioStore((s) => s.generated);
   const plats = useStudioStore((s) => s.plats);
 
@@ -96,6 +97,7 @@ export function PreviewPanel() {
     hashtags,
     imgRatio,
     imgGen,
+    imgUrl: imgUrl || undefined,
   };
 
   let mockup: React.ReactNode = null;

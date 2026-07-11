@@ -31,6 +31,8 @@ export function VisualCard() {
   const format = useStudioStore((s) => s.format);
   const imgRatio = useStudioStore((s) => s.imgRatio);
   const imgGen = useStudioStore((s) => s.imgGen);
+  const imgUrl = useStudioStore((s) => s.imgUrl);
+  const imgGenLoading = useStudioStore((s) => s.imgGenLoading);
   const captionLive = useStudioStore((s) => s.captionLive);
   const setRatio = useStudioStore((s) => s.setRatio);
   const genImage = useStudioStore((s) => s.genImage);
@@ -79,19 +81,48 @@ export function VisualCard() {
         <div className="w-[190px] shrink-0">
           <div
             className="relative w-full overflow-hidden rounded-xl"
-            style={{ paddingTop: activeRatio.pad, background: STRIPE_BG }}
+            style={{
+              paddingTop: activeRatio.pad,
+              background: imgUrl ? 'var(--bg)' : STRIPE_BG,
+            }}
           >
-            <div
-              className="absolute inset-0 grid place-items-center text-center px-2"
-              style={{
-                fontFamily: 'var(--font-geist-mono)',
-                fontSize: 9,
-                letterSpacing: '0.08em',
-                color: 'rgba(11,15,16,.45)',
-              }}
-            >
-              {imgGen ? 'AI IMAGE · BRAND PRESET' : 'IMAGE PLACEHOLDER'}
-            </div>
+            {imgUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={imgUrl}
+                alt="Generated brand visual"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            ) : (
+              <div
+                className="absolute inset-0 grid place-items-center text-center px-2"
+                style={{
+                  fontFamily: 'var(--font-geist-mono)',
+                  fontSize: 9,
+                  letterSpacing: '0.08em',
+                  color: 'rgba(11,15,16,.45)',
+                }}
+              >
+                {imgGen ? 'AI IMAGE · BRAND PRESET' : 'IMAGE PLACEHOLDER'}
+              </div>
+            )}
+            {imgGenLoading ? (
+              <div
+                className="absolute inset-0 grid place-items-center"
+                style={{ background: 'rgba(243,246,246,.72)' }}
+              >
+                <span
+                  className="animate-pulse text-[9px] font-semibold"
+                  style={{
+                    fontFamily: 'var(--font-geist-mono)',
+                    letterSpacing: '0.08em',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  GENERATING…
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -99,13 +130,18 @@ export function VisualCard() {
           <button
             type="button"
             onClick={() => genImage()}
-            className="flex items-center gap-[7px] rounded-[10px] px-[11px] py-1.5 text-left text-[11.5px] font-semibold text-[var(--accent)] transition-colors duration-150"
+            disabled={imgGenLoading}
+            className="flex items-center gap-[7px] rounded-[10px] px-[11px] py-1.5 text-left text-[11.5px] font-semibold text-[var(--accent)] transition-colors duration-150 disabled:opacity-60"
             style={{ background: 'rgba(11,126,133,.08)' }}
             onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(11,126,133,.14)')}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(11,126,133,.08)')}
           >
             <SparkleIcon />
-            Generate image — brand style
+            {imgGenLoading
+              ? 'Generating…'
+              : imgUrl
+                ? 'Regenerate image'
+                : 'Generate image — brand style'}
           </button>
           <button
             type="button"

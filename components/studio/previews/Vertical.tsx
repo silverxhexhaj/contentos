@@ -6,7 +6,7 @@ export interface VerticalProps extends PreviewProps {
   variant: 'tt' | 'yt';
 }
 
-export function Vertical({ business, caption, imgGen, variant }: VerticalProps) {
+export function Vertical({ business, caption, imgGen, imgUrl, variant }: VerticalProps) {
   const topLabel = variant === 'yt' ? 'Shorts' : 'For You';
   const audioLine = variant === 'yt' ? `${business.name} · original` : `original sound — ${business.handle}`;
 
@@ -23,7 +23,14 @@ export function Vertical({ business, caption, imgGen, variant }: VerticalProps) 
         fontFamily: "'Geist', sans-serif",
       }}
     >
-      <div style={{ position: 'absolute', inset: 0, background: imgAreaBg(business, imgGen), opacity: 0.6 }} />
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background: imgAreaBg(business, imgGen, imgUrl),
+          opacity: imgUrl ? 1 : 0.6,
+        }}
+      />
       <div
         style={{
           position: 'absolute',

@@ -78,6 +78,8 @@ export interface SeedPost {
   caption?: string;
   hashtags?: string[];
   cta?: string;
+  /** Public URL of the post's AI-generated / selected image (studio-created posts). */
+  imageUrl?: string;
 }
 
 // ---- SKILLS ----

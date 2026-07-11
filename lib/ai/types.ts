@@ -48,3 +48,28 @@ export interface TransformRequest {
 export interface TransformResponse {
   caption: string;
 }
+
+export interface GenerateImageRequest {
+  businessId: string;
+  brand?: SeedBusiness;
+  ratio: string; // '1:1' | '4:5' | '9:16'
+  hook?: string;
+  caption?: string;
+  prompt?: string;
+  format?: string;
+}
+
+export interface GenerateImageResponse {
+  /** Base64-encoded image data (no data: prefix). */
+  imageBase64: string;
+  mimeType: string;
+}
+
+export interface GenerateImageErrorResponse {
+  /**
+   * 'unavailable' — no key / daily budget spent.
+   * 'quota' — provider quota/billing limit (e.g. Gemini free tier has no image quota).
+   * 'failed' — any other generation error.
+   */
+  error: 'unavailable' | 'quota' | 'failed';
+}

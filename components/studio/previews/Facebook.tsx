@@ -1,7 +1,7 @@
 import type { PreviewProps } from './types';
 import { imgAreaBg } from './types';
 
-export function Facebook({ business, caption, imgGen }: PreviewProps) {
+export function Facebook({ business, caption, imgGen, imgUrl }: PreviewProps) {
   return (
     <div
       style={{
@@ -55,7 +55,7 @@ export function Facebook({ business, caption, imgGen }: PreviewProps) {
         {caption}
       </div>
 
-      <div style={{ width: '100%', height: 170, background: imgAreaBg(business, imgGen) }} />
+      <div style={{ width: '100%', height: 170, background: imgAreaBg(business, imgGen, imgUrl) }} />
 
       <div
         style={{

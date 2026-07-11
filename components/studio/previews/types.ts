@@ -8,10 +8,19 @@ export interface PreviewProps {
   hashtags: string[];
   imgRatio: string;
   imgGen: boolean;
+  /** Public/data URL of a generated image, when one exists. */
+  imgUrl?: string;
 }
 
-/** Diagonal-stripe placeholder background used for image areas before an AI image is generated. */
-export function imgAreaBg(business: SeedBusiness, imgGen: boolean): string {
+/**
+ * Background for a preview's image area. Renders the real generated image when
+ * `imgUrl` is present, otherwise a brand-tinted gradient / diagonal-stripe
+ * placeholder.
+ */
+export function imgAreaBg(business: SeedBusiness, imgGen: boolean, imgUrl?: string): string {
+  if (imgUrl) {
+    return `url("${imgUrl}") center / cover no-repeat`;
+  }
   if (imgGen) {
     const c = business.color;
     return `linear-gradient(135deg, ${c}33, ${c}1a)`;

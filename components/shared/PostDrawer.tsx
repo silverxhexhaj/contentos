@@ -45,6 +45,7 @@ export default function PostDrawer() {
       ...(post.hook ? { hooks: [post.hook], hookIdx: 0 } : {}),
       ...(post.hashtags?.length ? { hashtags: post.hashtags } : {}),
       ...(post.cta ? { ctaLine: post.cta } : {}),
+      ...(post.imageUrl ? { imgUrl: post.imageUrl, imgGen: true } : { imgUrl: '', imgGen: false }),
     });
     closeDrawer();
     router.push('/create');

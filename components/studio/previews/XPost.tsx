@@ -1,7 +1,7 @@
 import type { PreviewProps } from './types';
 import { imgAreaBg } from './types';
 
-export function XPost({ business, caption, imgGen }: PreviewProps) {
+export function XPost({ business, caption, imgGen, imgUrl }: PreviewProps) {
   return (
     <div
       style={{
@@ -56,7 +56,7 @@ export function XPost({ business, caption, imgGen }: PreviewProps) {
               height: 140,
               borderRadius: 12,
               border: '1px solid #e3e9e8',
-              background: imgAreaBg(business, imgGen),
+              background: imgAreaBg(business, imgGen, imgUrl),
               marginTop: 9,
             }}
           />

@@ -1,7 +1,7 @@
 import type { PreviewProps } from './types';
 import { imgAreaBg, imgPadForRatio, firstLine, truncate } from './types';
 
-export function Instagram({ business, caption, hashtags, imgRatio, imgGen }: PreviewProps) {
+export function Instagram({ business, caption, hashtags, imgRatio, imgGen, imgUrl }: PreviewProps) {
   const hook = firstLine(caption);
   const tags = hashtags.slice(0, 3).join(' ');
 
@@ -46,7 +46,7 @@ export function Instagram({ business, caption, hashtags, imgRatio, imgGen }: Pre
           width: '100%',
           paddingTop: imgPadForRatio(imgRatio),
           position: 'relative',
-          background: imgAreaBg(business, imgGen),
+          background: imgAreaBg(business, imgGen, imgUrl),
         }}
       >
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-end', padding: 12 }}>

@@ -1,10 +1,16 @@
 import { create } from 'zustand';
 import { SEED } from '@/lib/seed';
-import type { BizId, PlatformId, SeedPost } from '@/lib/seed/types';
+import type { BizId, PlatformId, SeedMedia, SeedPost } from '@/lib/seed/types';
 import { useAppStore } from '@/lib/store/appStore';
 import { usePostsStore } from '@/lib/store/postsStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
+import { useMediaStore } from '@/lib/store/mediaStore';
+import { createBrowserClient } from '@/lib/db/supabase';
+import { uploadMediaFile } from '@/lib/db/queries';
 import type {
+  GenerateImageRequest,
+  GenerateImageResponse,
+  GenerateImageErrorResponse,
   GenerateRequest,
   GenerateResponse,
   TransformKind,
@@ -71,6 +77,8 @@ export interface StudioState {
   preview: string;
   imgRatio: string;
   imgGen: boolean;
+  imgGenLoading: boolean;
+  imgUrl: string;
   skill: string | null;
   hookIdx: number;
 
@@ -94,7 +102,7 @@ export interface StudioState {
   editCaption: (text: string) => void;
   setPreview: (k: string) => void;
   setRatio: (r: string) => void;
-  genImage: () => void;
+  genImage: () => Promise<void>;
   loadStudio: (partial: Partial<Omit<StudioState, 'generate'>> & { generate?: boolean }) => void;
   saveDraft: () => void;
   schedule: (day: number, time: string) => void;
@@ -125,6 +133,8 @@ const defaultState = () => ({
   preview: 'ig',
   imgRatio: '4:5',
   imgGen: false,
+  imgGenLoading: false,
+  imgUrl: '',
   skill: null as string | null,
   hookIdx: 0,
 
@@ -162,7 +172,58 @@ function buildPostFromState(
     caption: state.captionLive || undefined,
     hashtags: state.hashtags.length ? state.hashtags : undefined,
     cta: state.ctaLine || undefined,
+    // Persist a durable public URL only — never an inline data: URL (which
+    // would bloat the post row before the media upload resolves).
+    imageUrl: state.imgUrl.startsWith('http') ? state.imgUrl : undefined,
   };
+}
+
+/** Decode base64 image data into a File for Storage upload (browser only). */
+function base64ToFile(base64: string, mimeType: string, name: string): File {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new File([bytes], name, { type: mimeType });
+}
+
+let genImageCounter = 0;
+
+/**
+ * Uploads a freshly generated image to the media library in the background,
+ * then swaps the studio's inline data URL for the durable public URL so any
+ * post saved afterwards references Storage rather than the base64 blob.
+ */
+async function persistGeneratedImage(
+  data: GenerateImageResponse,
+  businessId: string
+): Promise<void> {
+  const userId = useMediaStore.getState().userId;
+  if (!userId) return; // not signed in — the data URL preview still works
+
+  genImageCounter += 1;
+  const id = `img${Date.now()}${genImageCounter}`;
+  const ext = data.mimeType.split('/')[1] || 'png';
+  const file = base64ToFile(data.imageBase64, data.mimeType, `${id}.${ext}`);
+  const biz = getBusiness(businessId);
+
+  try {
+    const client = createBrowserClient();
+    const { storagePath, url } = await uploadMediaFile(client, file, userId, id);
+    const media: SeedMedia = {
+      id,
+      biz: (businessId as BizId) ?? 'vento',
+      kind: 'AI',
+      title: `AI image — ${biz?.name ?? businessId}`,
+      tag: 'generated',
+      url,
+      storagePath,
+    };
+    useMediaStore.getState().addMedia(media, { mime: data.mimeType, sizeBytes: file.size });
+    // Swap the inline preview for the durable URL (only if still the same image).
+    useStudioStore.setState((s) => (s.imgGen ? { imgUrl: url } : {}));
+  } catch (err) {
+    console.error('Could not save generated image to media library', err);
+  }
 }
 
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -284,12 +345,49 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setRatio: (r) => set({ imgRatio: r }),
 
-  genImage: () => {
-    set({ imgGen: true });
-    const biz = getBusiness(get().biz);
-    useAppStore
-      .getState()
-      .showToast(`Image generated with ${biz?.name ?? get().biz} style preset`);
+  genImage: async () => {
+    const s = get();
+    if (s.imgGenLoading) return;
+    set({ imgGenLoading: true });
+
+    const req: GenerateImageRequest = {
+      businessId: s.biz,
+      brand: useBusinessStore.getState().businesses[s.biz as BizId],
+      ratio: s.imgRatio,
+      hook: s.hooks[s.hookIdx],
+      caption: s.captionLive || s.caption,
+      prompt: s.prompt,
+      format: s.format,
+    };
+
+    try {
+      const res = await fetch('/api/ai/generate-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      if (!res.ok) throw new Error('Image generation failed');
+      const data = (await res.json()) as GenerateImageResponse | GenerateImageErrorResponse;
+
+      if ('error' in data) {
+        set({ imgGenLoading: false });
+        const messages: Record<GenerateImageErrorResponse['error'], string> = {
+          unavailable: 'Image generation is not configured yet',
+          quota: 'Image quota reached — enable billing on your Gemini key',
+          failed: 'Image generation failed',
+        };
+        useAppStore.getState().showToast(messages[data.error]);
+        return;
+      }
+
+      const dataUrl = `data:${data.mimeType};base64,${data.imageBase64}`;
+      set({ imgGen: true, imgGenLoading: false, imgUrl: dataUrl });
+      useAppStore.getState().showToast('Image generated');
+      void persistGeneratedImage(data, req.businessId);
+    } catch {
+      set({ imgGenLoading: false });
+      useAppStore.getState().showToast('Image generation failed');
+    }
   },
 
   loadStudio: (partial) => {
@@ -342,5 +440,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ctaLine: '',
       caption: '',
       captionLive: '',
+      imgGen: false,
+      imgGenLoading: false,
+      imgUrl: '',
     }),
 }));

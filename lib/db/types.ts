@@ -131,6 +131,7 @@ export interface DbPost {
   caption: string | null;
   hashtags: string[];
   cta: string | null;
+  imageUrl: string | null;
   camp: string | null;
   er: string | null;
   reach: string | null;
