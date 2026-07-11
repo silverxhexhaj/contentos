@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAppStore, BUSINESSES } from '@/lib/store/appStore';
+import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
 import { createBrowserClient } from '@/lib/db/supabase';
 import { NAV_ITEMS } from './navItems';
+import NewBusinessModal from '@/components/business/NewBusinessModal';
 
 function Avatar({ short, color, size = 26 }: { short: string; color: string; size?: number }) {
   return (
@@ -33,7 +35,9 @@ export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { workspace, scope, setWorkspace, setScope } = useAppStore();
+  const bizMap = useBusinessStore((s) => s.businesses);
   const [open, setOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   async function handleSignOut() {
     await createBrowserClient().auth.signOut();
@@ -41,7 +45,18 @@ export default function Sidebar() {
     router.refresh();
   }
 
-  const current = BUSINESSES.find((b) => b.id === workspace) ?? BUSINESSES[0];
+  // DB-backed workspace list (includes user-created businesses); falls back
+  // to the static seed list until hydration completes.
+  const workspaces = useMemo(() => {
+    const ids = orderedBusinessIds(bizMap);
+    if (!ids.length) return BUSINESSES;
+    return ids.map((id) => {
+      const b = bizMap[id];
+      return { id, name: b.name, short: b.short, color: b.color, caption: b.caption || b.industry };
+    });
+  }, [bizMap]);
+
+  const current = workspaces.find((b) => b.id === workspace) ?? workspaces[0];
 
   return (
     <aside
@@ -58,6 +73,7 @@ export default function Sidebar() {
         position: 'relative',
       }}
     >
+      <NewBusinessModal open={addOpen} onOpenChange={setAddOpen} />
       {/* Workspace switcher */}
       <div style={{ padding: '14px 12px 8px', position: 'relative' }}>
         <button
@@ -147,7 +163,7 @@ export default function Sidebar() {
                 animation: 'fadeUp 0.2s ease',
               }}
             >
-              {BUSINESSES.map((b) => (
+              {workspaces.map((b) => (
                 <button
                   key={b.id}
                   onClick={() => {
@@ -212,6 +228,10 @@ export default function Sidebar() {
                 <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--accent)' }}>All businesses</div>
               </button>
               <button
+                onClick={() => {
+                  setOpen(false);
+                  setAddOpen(true);
+                }}
                 style={{
                   width: '100%',
                   display: 'flex',

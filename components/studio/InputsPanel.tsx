@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { Eyebrow, Select, SelectItem, Toggle, Slider, cn } from '@/components/ui';
@@ -97,8 +98,13 @@ export function InputsPanel() {
   const setCreativity = useStudioStore((s) => s.setCreativity);
   const generate = useStudioStore((s) => s.generate);
 
-  const businesses = Object.values(SEED.businesses);
-  const currentBiz = SEED.businesses[biz as BizId];
+  // DB-backed businesses (includes user-created ones); seed as pre-hydration fallback.
+  const bizMap = useBusinessStore((s) => s.businesses);
+  const businesses = React.useMemo(() => {
+    const ids = orderedBusinessIds(bizMap);
+    return ids.length ? ids.map((id) => bizMap[id]) : Object.values(SEED.businesses);
+  }, [bizMap]);
+  const currentBiz = bizMap[biz as BizId] ?? SEED.businesses[biz as BizId];
   const campaignOpts = CAMPAIGN_OPTS[biz] ?? ['None'];
 
   const selectRows: SelectRowDef[] = [

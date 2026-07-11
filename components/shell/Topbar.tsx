@@ -1,12 +1,16 @@
 'use client';
 
 import { useAppStore, BUSINESSES } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { useUiStore } from '@/lib/store/uiStore';
 
 export default function Topbar() {
   const { workspace, scope, setScope, theme, toggleTheme } = useAppStore();
   const openPalette = useUiStore((s) => s.openPalette);
-  const current = BUSINESSES.find((b) => b.id === workspace) ?? BUSINESSES[0];
+  const currentBiz = useBusinessStore((s) => s.businesses[workspace]);
+  const current = currentBiz
+    ? { id: currentBiz.id, name: currentBiz.name, short: currentBiz.short, color: currentBiz.color }
+    : (BUSINESSES.find((b) => b.id === workspace) ?? BUSINESSES[0]);
 
   return (
     <header

@@ -1,12 +1,12 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { usePostsStore } from '@/lib/store/postsStore';
-import { useAppStore } from '@/lib/store/appStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { Card } from '@/components/ui';
+import NewBusinessModal from './NewBusinessModal';
 
 interface BusinessGridProps {
   onSelect: (id: BizId) => void;
@@ -21,7 +21,7 @@ function platformMeta(pl: string) {
 export default function BusinessGrid({ onSelect }: BusinessGridProps) {
   const businesses = useBusinessStore((s) => s.businesses);
   const posts = usePostsStore((s) => s.posts);
-  const showToast = useAppStore((s) => s.showToast);
+  const [addOpen, setAddOpen] = useState(false);
 
   const ids = Object.keys(businesses) as BizId[];
   const totalAccounts = useMemo(
@@ -31,6 +31,7 @@ export default function BusinessGrid({ onSelect }: BusinessGridProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <NewBusinessModal open={addOpen} onOpenChange={setAddOpen} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <span style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em' }}>Businesses</span>
         <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
@@ -39,7 +40,7 @@ export default function BusinessGrid({ onSelect }: BusinessGridProps) {
         <span style={{ flex: 1 }} />
         <button
           type="button"
-          onClick={() => showToast('Add business — coming soon')}
+          onClick={() => setAddOpen(true)}
           style={{
             marginLeft: 'auto',
             padding: '7px 14px',

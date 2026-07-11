@@ -7,7 +7,7 @@ import type { BizId } from '@/lib/seed/types';
 import { Card, Eyebrow, Button, Chip } from '@/components/ui';
 import { EditableChipList } from './EditableChipList';
 
-const BIZ_ORDER: BizId[] = ['vento', 'limited', 'amvisa', 'personal'];
+const SEED_ORDER: BizId[] = ['vento', 'limited', 'amvisa', 'personal'];
 
 export default function BrandSettingsEditor() {
   const businesses = useBusinessStore((s) => s.businesses);
@@ -15,8 +15,17 @@ export default function BrandSettingsEditor() {
   const showToast = useAppStore((s) => s.showToast);
   const workspace = useAppStore((s) => s.workspace);
 
+  // Seeded businesses first (stable demo order), then user-created ones.
+  const bizOrder = React.useMemo<BizId[]>(() => {
+    const ids = Object.keys(businesses);
+    return [
+      ...SEED_ORDER.filter((id) => ids.includes(id)),
+      ...ids.filter((id) => !SEED_ORDER.includes(id as (typeof SEED_ORDER)[number])),
+    ];
+  }, [businesses]);
+
   const [setBiz, setSetBiz] = React.useState<BizId>(
-    (BIZ_ORDER.includes(workspace as BizId) ? (workspace as BizId) : 'vento')
+    businesses[workspace] ? workspace : 'vento'
   );
 
   const biz = businesses[setBiz];
@@ -27,7 +36,7 @@ export default function BrandSettingsEditor() {
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '4px 28px 48px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header row: business tabs + save */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        {BIZ_ORDER.map((id) => {
+        {bizOrder.map((id) => {
           const b = businesses[id];
           if (!b) return null;
           const active = id === setBiz;

@@ -70,13 +70,13 @@ export function ByBusinessTable() {
               {biz.name}
             </span>
             <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11 }}>
-              {kpis.fol}
+              {kpis?.fol ?? '—'}
             </span>
             <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11, color: 'var(--accent)' }}>
-              {kpis.er}
+              {kpis?.er ?? '—'}
             </span>
             <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11 }}>
-              {kpis.reach}
+              {kpis?.reach ?? '—'}
             </span>
             <span style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>{BEST_FORMAT[id]}</span>
           </div>

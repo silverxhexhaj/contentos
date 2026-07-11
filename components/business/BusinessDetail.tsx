@@ -52,7 +52,10 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const [tab, setTab] = useState<TabValue>('overview');
 
-  const kpi = SEED.analytics.kpis[bizId];
+  // User-created businesses have no seeded KPI set — show placeholders.
+  const kpi = SEED.analytics.kpis[bizId] ?? {
+    fol: '—', folD: '', er: '—', erD: '', reach: '—', reachD: '', clicks: '—', clicksD: '',
+  };
 
   const bizPosts = useMemo(
     () =>

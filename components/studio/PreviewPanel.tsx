@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId, PlatformId } from '@/lib/seed/types';
 import { Button, Modal } from '@/components/ui';
@@ -47,7 +48,9 @@ export function PreviewPanel() {
   const [modalOpen, setModalOpen] = React.useState(false);
   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
 
-  const business = SEED.businesses[biz as BizId];
+  // DB-backed business (user-created ones aren't in SEED).
+  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
+  const business = storeBiz ?? SEED.businesses[biz as BizId];
   const platform = SEED.platforms.find((p) => p.id === preview);
 
   const rawCaption = captionLive || caption;

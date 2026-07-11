@@ -3,7 +3,12 @@
 // cat, t, l, c, pl, h, f, etc.) — this file documents the mapping where a
 // field was expanded to a clearer name.
 
-export type BizId = 'personal' | 'vento' | 'limited' | 'amvisa';
+/**
+ * Business slug. The four literals are the seeded demo businesses; user-created
+ * businesses get arbitrary slugs, so any string is valid. The literal union is
+ * kept (via `string & {}`) purely for editor autocomplete on seed data.
+ */
+export type BizId = 'personal' | 'vento' | 'limited' | 'amvisa' | (string & {});
 
 export type PlatformId = 'ig' | 'li' | 'x' | 'tt' | 'fb' | 'yt';
 
@@ -195,11 +200,7 @@ export interface SeedAnalytics {
   series: number[];
   plats: AnalyticsPlatformShare[];
   heat: number[][];
-  kpis: {
-    all: AnalyticsKpiSet;
-    vento: AnalyticsKpiSet;
-    limited: AnalyticsKpiSet;
-    amvisa: AnalyticsKpiSet;
-    personal: AnalyticsKpiSet;
-  };
+  // Keyed by business slug + 'all'. Partial because user-created businesses
+  // have no seeded KPI set — callers must handle undefined.
+  kpis: { all: AnalyticsKpiSet } & Partial<Record<BizId, AnalyticsKpiSet>>;
 }

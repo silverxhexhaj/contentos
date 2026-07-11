@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { Skeleton, cn } from '@/components/ui';
@@ -23,7 +24,8 @@ function EmptyState() {
   const setField = useStudioStore((s) => s.setField);
   const generate = useStudioStore((s) => s.generate);
 
-  const business = SEED.businesses[biz as BizId];
+  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
+  const business = storeBiz ?? SEED.businesses[biz as BizId];
   const examples = business?.prompts ?? [];
 
   function useExample(text: string) {
@@ -71,7 +73,8 @@ function EmptyState() {
 function GeneratingState() {
   const biz = useStudioStore((s) => s.biz);
   const model = useStudioStore((s) => s.model);
-  const business = SEED.businesses[biz as BizId];
+  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
+  const business = storeBiz ?? SEED.businesses[biz as BizId];
 
   return (
     <div className="flex animate-[fadeIn_.2s_ease] flex-col gap-3 pt-4">

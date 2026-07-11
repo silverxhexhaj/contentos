@@ -18,7 +18,7 @@ function initialBiz(): string {
 }
 
 function getBusiness(id: string) {
-  return SEED.businesses[id as BizId];
+  return useBusinessStore.getState().businesses[id as BizId] ?? SEED.businesses[id as BizId];
 }
 
 function getPlatform(id: string) {
