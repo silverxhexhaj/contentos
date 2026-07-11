@@ -7,6 +7,13 @@ import { usePostsStore } from '@/lib/store/postsStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { useStudioStore, type StudioState } from '@/lib/store/studioStore';
 import { decoratePost } from '@/lib/posts/decorate';
+import {
+  addDays,
+  dateFromKey,
+  dateKeyFromDate,
+  formatDateLabel,
+  startOfWeekMonday,
+} from '@/lib/posts/dates';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { Card } from '@/components/ui';
@@ -17,7 +24,6 @@ import SideCard from '@/components/home/SideCard';
 
 const WEEK_BAR_HEIGHTS = [38, 62, 30, 55, 88, 20, 44];
 const WEEK_DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const TODAY_ACCENT_INDEX = 4; // Friday, Jul 10 in the prototype's fixed week
 
 const RECENT_GENS: { skill: string; biz: BizId; ago: string }[] = [
   { skill: 'Viral Hook Writer', biz: 'vento', ago: '12m ago' },
@@ -39,19 +45,36 @@ export default function HomePage() {
     [posts, isAll, workspace]
   );
 
+  const today = new Date();
+  const todayKey = dateKeyFromDate(today);
+  const weekStart = startOfWeekMonday(today);
+  const weekEndKey = dateKeyFromDate(addDays(weekStart, 6));
+  const weekStartKey = dateKeyFromDate(weekStart);
+  const todayAccentIndex = (() => {
+    const dow = today.getDay();
+    return dow === 0 ? 6 : dow - 1;
+  })();
+
   const todayPosts = useMemo(
     () =>
       scopedPosts
-        .filter((p) => p.day === 10)
+        .filter((p) => dateKeyFromDate(dateFromKey(p.day)) === todayKey)
         .sort((a, b) => (a.time < b.time ? -1 : 1))
         .map(decoratePost),
-    [scopedPosts]
+    [scopedPosts, todayKey]
   );
 
-  const weekPosts = useMemo(() => scopedPosts.filter((p) => p.day >= 6 && p.day <= 12), [scopedPosts]);
+  const weekPosts = useMemo(
+    () =>
+      scopedPosts.filter((p) => {
+        const key = dateKeyFromDate(dateFromKey(p.day));
+        return key >= weekStartKey && key <= weekEndKey;
+      }),
+    [scopedPosts, weekStartKey, weekEndKey]
+  );
 
   const wsBizName = wsBiz?.name ?? SEED.businesses[workspace as BizId]?.name ?? workspace;
-  const homeContext = `Thursday, July 10 · ${todayPosts.length}${
+  const homeContext = `${formatDateLabel(todayKey)} · ${todayPosts.length}${
     todayPosts.length === 1 ? ' post' : ' posts'
   } going out today${isAll ? ' across all businesses' : ` for ${wsBizName}`}`;
 
@@ -97,7 +120,7 @@ export default function HomePage() {
                   style={{
                     flex: 1,
                     height: `${h}%`,
-                    background: i === TODAY_ACCENT_INDEX ? 'var(--accent)' : 'var(--border)',
+                    background: i === todayAccentIndex ? 'var(--accent)' : 'var(--border)',
                     borderRadius: 4,
                   }}
                 />

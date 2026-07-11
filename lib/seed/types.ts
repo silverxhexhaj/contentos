@@ -64,7 +64,10 @@ export interface SeedPost {
   biz: BizId;
   pl: PlatformId;
   type: string;
-  /** Day of month (calendar demo data) */
+  /**
+   * Scheduled date as YYYYMMDD (e.g. 20260711). Legacy rows used day-of-month
+   * only (1–31) and are read as July 2026 — see `lib/posts/dates.ts`.
+   */
   day: number;
   time: string;
   status: StatusId;

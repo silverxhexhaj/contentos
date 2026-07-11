@@ -5,6 +5,7 @@ import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
+import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
 
 /**
  * AI weekly planner: turns a business's brand strategy (pillars %, offers,
@@ -14,6 +15,7 @@ import { requireUser } from '@/lib/auth/requireUser';
 
 export interface PlanWeekRequest {
   businessId: string;
+  /** @deprecated Prefer loading from DB via businessId — kept for older clients. */
   brand?: SeedBusiness;
   /** Extra direction from the user, e.g. "focus on the July roast drop". */
   focus?: string;
@@ -132,7 +134,7 @@ function plannerPrompt(biz: SeedBusiness, focus?: string, language?: string): st
   }
   lines.push('');
   lines.push(
-    `LANGUAGE: ${language || 'the brand\'s default language (see voice/style above)'}.`
+    `LANGUAGE: ${language || "the brand's default language (see voice/style above)"}.`
   );
   if (focus?.trim()) {
     lines.push('');
@@ -154,7 +156,13 @@ export async function POST(req: Request) {
 
   try {
     const body = (await req.json()) as PlanWeekRequest;
-    const biz = body.brand;
+    if (!body?.businessId) {
+      return NextResponse.json({ posts: [], error: 'failed' } satisfies PlanWeekResponse);
+    }
+
+    // Prefer the DB brand (authoritative) over any client-sent snapshot.
+    const dbBiz = await getBusinessBySlug(supabase, body.businessId);
+    const biz = dbBiz ? businessRowToApp(dbBiz) : body.brand;
     if (!biz) {
       return NextResponse.json({ posts: [], error: 'failed' } satisfies PlanWeekResponse);
     }

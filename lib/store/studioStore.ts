@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { SEED } from '@/lib/seed';
 import type { BizId, PlatformId, SeedMedia, SeedPost } from '@/lib/seed/types';
+import { dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
 import { useAppStore } from '@/lib/store/appStore';
 import { usePostsStore } from '@/lib/store/postsStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
@@ -89,6 +90,8 @@ export interface StudioState {
   caption: string;
   captionLive: string;
   capKey: number;
+  /** Client "request changes" note — shown when editing a post that has feedback. */
+  clientFeedback: string | null;
 
   setField: (patch: Partial<StudioState>) => void;
   setBiz: (id: string) => void;
@@ -146,11 +149,12 @@ const defaultState = () => ({
   caption: '',
   captionLive: '',
   capKey: 1,
+  clientFeedback: null as string | null,
 });
 
 function buildPostFromState(
   state: StudioState,
-  overrides: Partial<Pick<SeedPost, 'status' | 'day' | 'time'>>
+  overrides: Partial<Pick<SeedPost, 'status' | 'day' | 'time' | 'feedback' | 'camp'>>
 ): SeedPost {
   const biz = (state.biz as BizId) ?? 'vento';
   const pl = (state.plats[0] as PlatformId) ?? 'ig';
@@ -160,11 +164,11 @@ function buildPostFromState(
     biz,
     pl,
     type: formatToType(state.format),
-    day: overrides.day ?? 11,
+    day: overrides.day ?? dateKeyFromDate(new Date()),
     time: overrides.time ?? '10:00',
     status: overrides.status ?? 'draft',
     title,
-    camp: state.campaign === 'None' ? '' : state.campaign,
+    camp: overrides.camp ?? (state.campaign === 'None' ? '' : state.campaign),
     er: '',
     reach: '',
     // Persist the generated content so the drawer / Edit in Studio can
@@ -176,6 +180,8 @@ function buildPostFromState(
     // Persist a durable public URL only — never an inline data: URL (which
     // would bloat the post row before the media upload resolves).
     imageUrl: state.imgUrl.startsWith('http') ? state.imgUrl : undefined,
+    // Clear client feedback when the agency revises (unless explicitly kept).
+    feedback: overrides.feedback,
   };
 }
 
@@ -401,16 +407,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   saveDraft: () => {
     const state = get();
-    const post = buildPostFromState(state, { status: 'draft' });
+    const post = buildPostFromState(state, { status: 'draft', feedback: undefined });
     usePostsStore.getState().addPost(post);
+    set({ clientFeedback: null });
     const biz = getBusiness(state.biz);
     useAppStore.getState().showToast(`Draft saved to ${biz?.name ?? state.biz}`);
   },
 
   sendForApproval: () => {
     const state = get();
-    const post = buildPostFromState(state, { status: 'approval' });
+    const post = buildPostFromState(state, { status: 'approval', feedback: undefined });
     usePostsStore.getState().addPost(post);
+    set({ clientFeedback: null });
     const biz = getBusiness(state.biz);
     const hasLink = Boolean(useBusinessStore.getState().businesses[state.biz as BizId]?.shareToken);
     useAppStore
@@ -424,19 +432,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   schedule: (day, time) => {
     const state = get();
-    const post = buildPostFromState(state, { status: 'scheduled', day, time });
+    const post = buildPostFromState(state, { status: 'scheduled', day, time, feedback: undefined });
     usePostsStore.getState().addPost(post);
-    useAppStore.getState().showToast(`Scheduled — Jul ${day} · ${time}`);
+    set({ clientFeedback: null });
+    useAppStore.getState().showToast(`Scheduled — ${formatDateLabel(day)} · ${time}`);
   },
 
   publishNow: () => {
     const state = get();
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
     const post = buildPostFromState(state, {
       status: 'published',
-      day: 10,
-      time: '18:20',
+      day: dateKeyFromDate(now),
+      time: `${hh}:${mm}`,
+      feedback: undefined,
     });
     usePostsStore.getState().addPost(post);
+    set({ clientFeedback: null });
     const biz = getBusiness(state.biz);
     const platform = getPlatform(state.plats[0]);
     useAppStore
@@ -461,5 +475,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       imgGen: false,
       imgGenLoading: false,
       imgUrl: '',
+      clientFeedback: null,
     }),
 }));

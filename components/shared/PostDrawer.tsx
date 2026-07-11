@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { SEED } from '@/lib/seed';
 import { decoratePost } from '@/lib/posts/decorate';
+import { addDays, dateFromKey, dateKeyFromDate } from '@/lib/posts/dates';
 import { useUiStore } from '@/lib/store/uiStore';
 import { usePostsStore } from '@/lib/store/postsStore';
 import { useStudioStore } from '@/lib/store/studioStore';
@@ -42,6 +43,7 @@ export default function PostDrawer() {
       version: 1,
       caption,
       captionLive: caption,
+      clientFeedback: post.feedback?.trim() || null,
       ...(post.hook ? { hooks: [post.hook], hookIdx: 0 } : {}),
       ...(post.hashtags?.length ? { hashtags: post.hashtags } : {}),
       ...(post.cta ? { ctaLine: post.cta } : {}),
@@ -60,7 +62,8 @@ export default function PostDrawer() {
 
   function handlePlusOneDay() {
     if (!post) return;
-    updatePost(post.id, { day: post.day + 1 });
+    const next = dateKeyFromDate(addDays(dateFromKey(post.day), 1));
+    updatePost(post.id, { day: next });
     showToast('Moved +1 day');
   }
 
@@ -137,6 +140,32 @@ export default function PostDrawer() {
           </div>
 
           <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>{post.title}</div>
+
+          {post.feedback?.trim() ? (
+            <div
+              className="rounded-[var(--radius-card)]"
+              style={{
+                background: 'color-mix(in srgb, #c2620b 10%, transparent)',
+                border: '1px solid color-mix(in srgb, #c2620b 28%, transparent)',
+                padding: 12,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 10,
+                  fontWeight: 600,
+                  letterSpacing: '0.08em',
+                  color: '#c2620b',
+                  marginBottom: 6,
+                }}
+              >
+                CLIENT FEEDBACK
+              </div>
+              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink)', whiteSpace: 'pre-wrap' }}>
+                {post.feedback.trim()}
+              </div>
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-2 gap-3" style={{ fontSize: 12 }}>
             <div>

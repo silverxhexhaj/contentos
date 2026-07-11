@@ -3,6 +3,7 @@
 import * as React from 'react';
 import type { SeedBusiness, SeedPost } from '@/lib/seed/types';
 import { SEED } from '@/lib/seed';
+import { formatDateLabel } from '@/lib/posts/dates';
 import { Instagram } from '@/components/studio/previews/Instagram';
 import { LinkedIn } from '@/components/studio/previews/LinkedIn';
 import { XPost } from '@/components/studio/previews/XPost';
@@ -215,7 +216,7 @@ function ReviewPostCard({
           {platform?.name ?? post.pl}
         </span>
         <span style={{ fontSize: 11, color: '#647070' }}>
-          {post.type} · planned Jul {post.day} · {post.time}
+          {post.type} · planned {formatDateLabel(post.day)} · {post.time}
         </span>
         <span style={{ marginLeft: 'auto' }}>
           {decision === 'approved' ? (

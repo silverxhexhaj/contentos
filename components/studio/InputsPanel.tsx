@@ -92,6 +92,7 @@ export function InputsPanel() {
   const generating = useStudioStore((s) => s.generating);
   const generated = useStudioStore((s) => s.generated);
   const skill = useStudioStore((s) => s.skill);
+  const clientFeedback = useStudioStore((s) => s.clientFeedback);
 
   const setField = useStudioStore((s) => s.setField);
   const setBiz = useStudioStore((s) => s.setBiz);
@@ -144,6 +145,40 @@ export function InputsPanel() {
           </button>
         ) : null}
       </div>
+
+      {clientFeedback ? (
+        <div
+          className="rounded-[12px]"
+          style={{
+            background: 'color-mix(in srgb, #c2620b 10%, transparent)',
+            border: '1px solid color-mix(in srgb, #c2620b 28%, transparent)',
+            padding: '10px 12px',
+          }}
+        >
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 600,
+                letterSpacing: '0.08em',
+                color: '#c2620b',
+              }}
+            >
+              CLIENT FEEDBACK
+            </span>
+            <button
+              type="button"
+              onClick={() => setField({ clientFeedback: null })}
+              className="text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink)', whiteSpace: 'pre-wrap' }}>
+            {clientFeedback}
+          </div>
+        </div>
+      ) : null}
 
       {/* Prompt */}
       <div className="flex flex-col gap-[7px]">

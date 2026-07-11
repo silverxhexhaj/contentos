@@ -475,7 +475,7 @@ export async function getBusinessByShareToken(
   return data ? mapBusiness(data as BusinessRow) : null;
 }
 
-/** Posts awaiting / past client review for one business (owner-scoped). */
+/** Posts awaiting client review for one business (owner-scoped). Approved posts are omitted. */
 export async function getReviewPosts(
   client: SupabaseClient,
   userId: string,
@@ -486,12 +486,27 @@ export async function getReviewPosts(
     .select("*")
     .eq("user_id", userId)
     .eq("biz", biz)
-    .in("status", ["approval", "approved"])
+    .eq("status", "approval")
     .order("day", { ascending: true })
     .order("time", { ascending: true });
 
   if (error) throw error;
   return (data as PostRow[]).map(mapPost);
+}
+
+/** Look up one of the current user's businesses by slug. */
+export async function getBusinessBySlug(
+  client: SupabaseClient,
+  slug: string
+): Promise<DbBusiness | null> {
+  const { data, error } = await client
+    .from("business")
+    .select("*")
+    .eq("slug", slug)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ? mapBusiness(data as BusinessRow) : null;
 }
 
 // ---------------------------------------------------------------------------

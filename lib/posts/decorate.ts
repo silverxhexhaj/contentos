@@ -3,6 +3,7 @@
 
 import { SEED } from '@/lib/seed';
 import { useBusinessStore } from '@/lib/store/businessStore';
+import { formatDateLabel } from '@/lib/posts/dates';
 import type {
   BizId,
   PlatformId,
@@ -71,7 +72,7 @@ export function decoratePost(post: SeedPost): DecoratedPost {
     stBg: status?.bg ?? '#eef1f1',
     stColor: status?.color ?? '#647070',
     thumb: `repeating-linear-gradient(45deg, ${c1} 0 6px, ${c2} 6px 12px)`,
-    dateLabel: `Jul ${post.day}`,
+    dateLabel: formatDateLabel(post.day),
     meta: `${post.type} · ${bizName}`,
   };
 }

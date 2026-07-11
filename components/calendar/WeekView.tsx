@@ -2,29 +2,31 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import type { DecoratedPost } from '@/lib/posts/decorate';
+import { addDays, dateKeyFromDate, weekdayShort } from '@/lib/posts/dates';
 import PostCard from './PostCard';
 
-const DAYS = [6, 7, 8, 9, 10, 11, 12];
-const LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const BEST = ['09:30', '11:00', '12:30', '09:00', '18:00', '11:30', '17:00'];
 
 function DayColumn({
-  day,
+  dateKey,
   label,
+  dayNum,
   best,
   showBest,
+  isToday,
   posts,
   onOpenPost,
 }: {
-  day: number;
+  dateKey: number;
   label: string;
+  dayNum: number;
   best: string;
   showBest: boolean;
+  isToday: boolean;
   posts: DecoratedPost[];
   onOpenPost: (id: string) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `day-${day}`, data: { day } });
-  const isToday = day === 10;
+  const { setNodeRef, isOver } = useDroppable({ id: `day-${dateKey}`, data: { day: dateKey } });
 
   return (
     <div
@@ -37,14 +39,14 @@ function DayColumn({
         padding: 9,
         borderRadius: 'var(--radius-card)',
         border: '1px solid var(--border)',
-        background: isOver ? 'var(--border-hairline)' : isToday ? 'var(--surface)' : 'var(--surface)',
+        background: isOver ? 'var(--border-hairline)' : 'var(--surface)',
         boxShadow: isToday ? 'inset 0 0 0 1.5px var(--accent)' : undefined,
         overflowY: 'auto',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ fontSize: 11.5, fontWeight: 600, color: isToday ? 'var(--accent)' : 'var(--ink)' }}>
-          {label} {day}
+          {label} {dayNum}
         </span>
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: 'var(--font-geist-mono)', fontSize: 9, color: 'var(--ink-muted)' }}>
@@ -72,14 +74,28 @@ function DayColumn({
 }
 
 export function WeekView({
+  weekStart,
   postsByDay,
   best,
   onOpenPost,
 }: {
+  weekStart: Date;
   postsByDay: Map<number, DecoratedPost[]>;
   best: boolean;
   onOpenPost: (id: string) => void;
 }) {
+  const todayKey = dateKeyFromDate(new Date());
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = addDays(weekStart, i);
+    return {
+      date: d,
+      dateKey: dateKeyFromDate(d),
+      label: weekdayShort(d),
+      dayNum: d.getDate(),
+      best: BEST[i],
+    };
+  });
+
   return (
     <div
       style={{
@@ -90,14 +106,16 @@ export function WeekView({
         overflow: 'hidden',
       }}
     >
-      {DAYS.map((day, i) => (
+      {days.map((day) => (
         <DayColumn
-          key={day}
-          day={day}
-          label={LABELS[i]}
-          best={BEST[i]}
+          key={day.dateKey}
+          dateKey={day.dateKey}
+          label={day.label}
+          dayNum={day.dayNum}
+          best={day.best}
           showBest={best}
-          posts={postsByDay.get(day) ?? []}
+          isToday={day.dateKey === todayKey}
+          posts={postsByDay.get(day.dateKey) ?? []}
           onOpenPost={onOpenPost}
         />
       ))}

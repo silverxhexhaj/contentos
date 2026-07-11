@@ -7,26 +7,28 @@ export type CalView = 'month' | 'week';
 export function CalendarHeader({
   view,
   onViewChange,
+  label,
   best,
   onToggleBest,
   onPrev,
   onNext,
+  onToday,
   onNewPost,
   onPlanWeek,
   planning,
 }: {
   view: CalView;
   onViewChange: (v: CalView) => void;
+  label: string;
   best: boolean;
   onToggleBest: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onToday: () => void;
   onNewPost: () => void;
   onPlanWeek: () => void;
   planning: boolean;
 }) {
-  const monthLabel = view === 'month' ? 'July 2026' : 'Jul 6 – 12, 2026';
-
   return (
     <div
       style={{
@@ -78,7 +80,10 @@ export function CalendarHeader({
             ›
           </button>
         </div>
-        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{monthLabel}</span>
+        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{label}</span>
+        <Button size="sm" variant="secondary" onClick={onToday}>
+          Today
+        </Button>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

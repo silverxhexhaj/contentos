@@ -2,38 +2,65 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import type { DecoratedPost } from '@/lib/posts/decorate';
+import {
+  daysInMonth,
+  monthGridStartOffset,
+  toDateKey,
+} from '@/lib/posts/dates';
 import DraggablePostChip from './DraggablePostChip';
 
 const DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-function cellInfo(i: number) {
-  const inMonth = i >= 2 && i <= 32;
-  const num = inMonth ? i - 1 : i < 2 ? 29 + i : i - 32;
-  const today = inMonth && num === 10;
-  return { inMonth, num, today };
+type Cell =
+  | { kind: 'empty'; key: string }
+  | { kind: 'day'; key: string; dateKey: number; dayNum: number; today: boolean };
+
+function buildCells(year: number, month: number, todayKey: number): Cell[] {
+  const offset = monthGridStartOffset(year, month);
+  const count = daysInMonth(year, month);
+  const total = Math.ceil((offset + count) / 7) * 7;
+  const cells: Cell[] = [];
+  for (let i = 0; i < total; i++) {
+    const dayNum = i - offset + 1;
+    if (dayNum < 1 || dayNum > count) {
+      cells.push({ kind: 'empty', key: `e-${i}` });
+      continue;
+    }
+    const dateKey = toDateKey(year, month, dayNum);
+    cells.push({
+      kind: 'day',
+      key: `d-${dateKey}`,
+      dateKey,
+      dayNum,
+      today: dateKey === todayKey,
+    });
+  }
+  return cells;
 }
 
 function DayCell({
-  num,
+  dateKey,
+  dayNum,
   today,
   posts,
   onOpenPost,
   onEmptyClick,
 }: {
-  num: number;
+  dateKey: number;
+  dayNum: number;
   today: boolean;
   posts: DecoratedPost[];
   onOpenPost: (id: string) => void;
-  onEmptyClick: (day: number) => void;
+  onEmptyClick: (dateKey: number) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `day-${num}`, data: { day: num } });
+  const { setNodeRef, isOver } = useDroppable({ id: `day-${dateKey}`, data: { day: dateKey } });
   const shown = posts.slice(0, 3);
   const more = posts.length - shown.length;
 
   return (
     <div
       ref={setNodeRef}
-      onClick={() => onEmptyClick(num)}
+      onClick={() => onEmptyClick(dateKey)}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -62,10 +89,10 @@ function DayCell({
               justifyContent: 'center',
             }}
           >
-            {num}
+            {dayNum}
           </span>
         ) : (
-          <span style={{ fontSize: 11, color: 'var(--ink-muted)', padding: '2px 4px' }}>{num}</span>
+          <span style={{ fontSize: 11, color: 'var(--ink-muted)', padding: '2px 4px' }}>{dayNum}</span>
         )}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -88,15 +115,20 @@ function DayCell({
 }
 
 export function MonthGrid({
+  year,
+  month,
   postsByDay,
   onOpenPost,
   onEmptyClick,
 }: {
+  year: number;
+  month: number;
   postsByDay: Map<number, DecoratedPost[]>;
   onOpenPost: (id: string) => void;
-  onEmptyClick: (day: number) => void;
+  onEmptyClick: (dateKey: number) => void;
 }) {
-  const cells = Array.from({ length: 35 }, (_, i) => cellInfo(i));
+  const todayKey = toDateKey(new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate());
+  const cells = buildCells(year, month, todayKey);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -132,19 +164,20 @@ export function MonthGrid({
           gridAutoRows: 'minmax(96px, 1fr)',
         }}
       >
-        {cells.map((c, i) =>
-          c.inMonth ? (
+        {cells.map((c) =>
+          c.kind === 'day' ? (
             <DayCell
-              key={i}
-              num={c.num}
+              key={c.key}
+              dateKey={c.dateKey}
+              dayNum={c.dayNum}
               today={c.today}
-              posts={postsByDay.get(c.num) ?? []}
+              posts={postsByDay.get(c.dateKey) ?? []}
               onOpenPost={onOpenPost}
               onEmptyClick={onEmptyClick}
             />
           ) : (
             <div
-              key={i}
+              key={c.key}
               style={{
                 background: 'var(--bg)',
                 border: '1px solid var(--border-hairline)',

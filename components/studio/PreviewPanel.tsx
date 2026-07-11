@@ -6,6 +6,7 @@ import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId, PlatformId } from '@/lib/seed/types';
+import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
 import { Button, Modal } from '@/components/ui';
 import { Instagram } from './previews/Instagram';
 import { LinkedIn } from './previews/LinkedIn';
@@ -21,12 +22,35 @@ interface ScheduleSlot {
   tag?: string;
 }
 
-const SCHEDULE_SLOTS: ScheduleSlot[] = [
-  { key: 'today', label: 'Today · 18:00', day: 10, time: '18:00' },
-  { key: 'tomorrow', label: 'Tomorrow · 09:30', day: 11, time: '09:30', tag: 'Best time' },
-  { key: 'sat', label: 'Sat, Jul 12 · 11:00', day: 12, time: '11:00' },
-];
-
+function buildScheduleSlots(): ScheduleSlot[] {
+  const today = new Date();
+  const tomorrow = addDays(today, 1);
+  // Prefer Saturday this week / next week as a third quick pick.
+  const dow = today.getDay();
+  const daysUntilSat = (6 - dow + 7) % 7 || 7;
+  const saturday = addDays(today, daysUntilSat);
+  return [
+    {
+      key: 'today',
+      label: `Today · 18:00`,
+      day: dateKeyFromDate(today),
+      time: '18:00',
+    },
+    {
+      key: 'tomorrow',
+      label: `Tomorrow · 09:30`,
+      day: dateKeyFromDate(tomorrow),
+      time: '09:30',
+      tag: 'Best time',
+    },
+    {
+      key: 'sat',
+      label: `${formatDateLabel(dateKeyFromDate(saturday))} · 11:00`,
+      day: dateKeyFromDate(saturday),
+      time: '11:00',
+    },
+  ];
+}
 export function PreviewPanel() {
   const biz = useStudioStore((s) => s.biz);
   const preview = useStudioStore((s) => s.preview);
@@ -51,6 +75,7 @@ export function PreviewPanel() {
   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
   const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
   const [customDateTime, setCustomDateTime] = React.useState('');
+  const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
 
   // DB-backed business (user-created ones aren't in SEED).
   const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
@@ -107,12 +132,12 @@ export function PreviewPanel() {
       if (!Number.isNaN(dt.getTime())) {
         const hh = String(dt.getHours()).padStart(2, '0');
         const mm = String(dt.getMinutes()).padStart(2, '0');
-        schedule(dt.getDate(), `${hh}:${mm}`);
+        schedule(dateKeyFromDate(dt), `${hh}:${mm}`);
         setModalOpen(false);
         return;
       }
     }
-    const slot = SCHEDULE_SLOTS.find((s) => s.key === selectedSlot) ?? SCHEDULE_SLOTS[1];
+    const slot = scheduleSlots.find((s) => s.key === selectedSlot) ?? scheduleSlots[1];
     schedule(slot.day, slot.time);
     setModalOpen(false);
   }
@@ -353,7 +378,7 @@ export function PreviewPanel() {
           </div>
 
           <div className="flex flex-col gap-[7px]">
-            {SCHEDULE_SLOTS.map((slot) => {
+            {scheduleSlots.map((slot) => {
               const active = selectedSlot === slot.key;
               return (
                 <button
