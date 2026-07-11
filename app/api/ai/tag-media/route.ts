@@ -3,6 +3,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { SEED } from '@/lib/seed';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
+import { requireUser } from '@/lib/auth/requireUser';
 
 interface BizOption {
   id: string;
@@ -114,6 +116,12 @@ Call the emit_tags tool with your classification.`;
 }
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (!auth) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+  }
+  const { supabase, user } = auth;
+
   let body: TagMediaRequest | undefined;
   let options: BizOption[] = resolveBizOptions();
 
@@ -125,6 +133,7 @@ export async function POST(req: Request) {
     const canUseVision =
       hasAnthropicKey() &&
       withinBudget() &&
+      (await withinUserDailyBudget(supabase, user.id)) &&
       !!body.imageBase64 &&
       SUPPORTED_IMAGE_TYPES.includes(mediaType);
 
@@ -159,7 +168,8 @@ export async function POST(req: Request) {
       tool_choice: { type: 'tool', name: 'emit_tags' },
     });
 
-    recordUsage('tag-media', model, response.usage);
+    const cost = recordUsage('tag-media', model, response.usage);
+    await recordUserUsage(supabase, cost);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'

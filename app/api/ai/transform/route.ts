@@ -4,6 +4,8 @@ import { SEED } from '@/lib/seed';
 import type { TransformRequest, TransformResponse, TransformKind } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
+import { requireUser } from '@/lib/auth/requireUser';
 
 function fallbackTransform(caption: string, kind: TransformKind, businessId: string): string {
   const generations = SEED.generations as Record<string, (typeof SEED.generations)['vento']>;
@@ -53,12 +55,18 @@ function systemInstructionFor(kind: TransformKind, language: string): string {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (!auth) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+  }
+  const { supabase, user } = auth;
+
   let body: TransformRequest | undefined;
 
   try {
     body = (await req.json()) as TransformRequest;
 
-    if (!hasAnthropicKey() || !withinBudget()) {
+    if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
       const result: TransformResponse = {
         caption: fallbackTransform(body.caption, body.kind, body.businessId),
       };
@@ -76,7 +84,8 @@ export async function POST(req: Request) {
       messages: [{ role: 'user', content: body.caption }],
     });
 
-    recordUsage('transform', model, response.usage);
+    const cost = recordUsage('transform', model, response.usage);
+    await recordUserUsage(supabase, cost);
 
     const textBlock = response.content.find(
       (block): block is Anthropic.TextBlock => block.type === 'text'

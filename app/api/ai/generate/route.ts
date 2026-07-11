@@ -4,7 +4,9 @@ import { SEED } from '@/lib/seed';
 import type { GenerateRequest, GenerateResponse } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { composeBrandPrompt } from '@/lib/ai/composeBrandPrompt';
+import { requireUser } from '@/lib/auth/requireUser';
 
 function firstLine(text: string): string {
   if (!text) return '';
@@ -86,12 +88,18 @@ const EMIT_CONTENT_TOOL: Anthropic.Tool = {
 };
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (!auth) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+  }
+  const { supabase, user } = auth;
+
   let body: GenerateRequest | undefined;
 
   try {
     body = (await req.json()) as GenerateRequest;
 
-    if (!hasAnthropicKey() || !withinBudget()) {
+    if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
       return NextResponse.json(normalizeGenerateResponse(undefined, body.businessId));
     }
 
@@ -115,7 +123,8 @@ export async function POST(req: Request) {
       tool_choice: { type: 'tool', name: 'emit_content' },
     });
 
-    recordUsage('generate', model, response.usage);
+    const cost = recordUsage('generate', model, response.usage);
+    await recordUserUsage(supabase, cost);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'

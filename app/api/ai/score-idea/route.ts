@@ -4,6 +4,8 @@ import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
+import { requireUser } from '@/lib/auth/requireUser';
 
 /** Minimal business descriptor the client sends so scoring can classify into
  *  the user's real workspaces (including ones created after seed), not just the
@@ -116,6 +118,12 @@ Call the emit_score tool with your classification.`;
 }
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (!auth) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+  }
+  const { supabase, user } = auth;
+
   let body: ScoreIdeaRequest | undefined;
   let options: BizOption[] = resolveBizOptions();
 
@@ -123,7 +131,7 @@ export async function POST(req: Request) {
     body = (await req.json()) as ScoreIdeaRequest;
     options = resolveBizOptions(body.businesses);
 
-    if (!hasAnthropicKey() || !withinBudget()) {
+    if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
       return NextResponse.json(fallbackResponse(body.businessId, options));
     }
 
@@ -144,7 +152,8 @@ export async function POST(req: Request) {
       tool_choice: { type: 'tool', name: 'emit_score' },
     });
 
-    recordUsage('score-idea', model, response.usage);
+    const cost = recordUsage('score-idea', model, response.usage);
+    await recordUserUsage(supabase, cost);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'

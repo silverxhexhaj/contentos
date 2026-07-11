@@ -67,8 +67,10 @@ export function withinBudget(): boolean {
   return spentUsd < limit;
 }
 
-/** Record a completed call's usage: accumulate spend and log a one-line summary. */
-export function recordUsage(route: string, model: string, usage: Anthropic.Usage | undefined): void {
+/** Record a completed call's usage: accumulate spend, log a one-line summary,
+ *  and return the estimated cost so callers can also apply it to a per-user
+ *  ledger (see lib/ai/budget.ts). */
+export function recordUsage(route: string, model: string, usage: Anthropic.Usage | undefined): number {
   const cost = estimateCostUsd(model, usage);
   spentUsd += cost;
   const limit = budgetLimitUsd();
@@ -76,6 +78,7 @@ export function recordUsage(route: string, model: string, usage: Anthropic.Usage
     `[ai:${route}] model=${model} in=${usage?.input_tokens ?? 0} out=${usage?.output_tokens ?? 0} ` +
       `cost=$${cost.toFixed(4)} total=$${spentUsd.toFixed(4)}${limit !== null ? `/${limit}` : ''}`
   );
+  return cost;
 }
 
 /** Testing/introspection hook. */
