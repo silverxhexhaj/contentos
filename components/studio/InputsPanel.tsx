@@ -15,7 +15,9 @@ const TONE_OPTS = ['Brand voice', 'Warm', 'Bold', 'Professional', 'Playful'];
 const LANG_OPTS = ['SQ', 'EN', 'SQ + EN'];
 const CTA_OPTS = ['Soft ask', 'Direct', 'Link in bio', 'Comment bait'];
 const LENGTH_OPTS = ['Short', 'Medium', 'Long'];
-const MODEL_OPTS = ['Claude Sonnet 4.5', 'Claude Opus 4.5', 'GPT-5', 'Gemini 3 Pro'];
+// Only Anthropic models are wired in V1 — listing others here would silently
+// fall back and mislead the user about what generated their content.
+const MODEL_OPTS = ['Claude Sonnet 4.5', 'Claude Opus 4.5'];
 
 const CAMPAIGN_OPTS: Record<string, string[]> = {
   vento: ['None', 'July Roast Drop'],

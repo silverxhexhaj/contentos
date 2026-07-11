@@ -46,6 +46,10 @@ const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
       { pl: 'fb', h: 'Vento Caffè', f: '8.2k' },
       { pl: 'yt', h: 'Vento Caffè', f: '940' },
     ],
+    examples: [
+      'E shtunë, ora 7:40. Filxhani i parë nga pjekja e së enjtes.\n\nYirgacheffe këtë javë — luleshtrydhe, bergamot, dhe ajo ëmbëlsia që s\'ka nevojë për sheqer.\n\nRituali yt i mëngjesit meriton kafe të pjekur këtë javë, jo këtë vit.\n\nAbonohu → linku në bio ☕',
+      'Kafeja jote ka një datë. Jo "best before 2027" — por "u poq të enjten".\n\n48 orë nga pjekja në derën tënde. Kaq.\n\nProvo pjekjen e korrikut →',
+    ],
   },
   limited: {
     summary: 'AI agency building agents, brand systems and content ops for B2B clients across Europe.',
@@ -80,6 +84,10 @@ const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
     accounts: [
       { pl: 'li', h: 'LimitedLabs', f: '2.4k' },
       { pl: 'x', h: '@limitedlabs', f: '5.6k' },
+    ],
+    examples: [
+      'A client asked us to "add AI" to their content workflow.\n\nWe removed 11 steps instead.\n\nBefore: 14 steps, 3 tools, 2 approvals, 6 days per campaign.\nAfter: 3 steps, 1 pipeline, same approvals, 4 hours.\n\nThe AI part took 2 weeks to build. The removing part took one honest meeting.\n\nCase study in the comments.',
+      'Most "AI transformations" fail at the same step: nobody wrote down how the work actually happens today.\n\nWe spend the first week of every sprint just mapping reality. Boring? Yes. Also the only reason the next 2 weeks work.',
     ],
   },
   amvisa: {
@@ -118,6 +126,10 @@ const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
       { pl: 'fb', h: 'Amvisa', f: '24.6k' },
       { pl: 'yt', h: 'Amvisa', f: '1.8k' },
     ],
+    examples: [
+      '15 minuta çdo mëngjes duke pritur që hekuri të ngrohet? ⏱️\n\nKy hekur me avull arrin temperaturën në 30 sekonda:\n\n1. Mbush me ujë\n2. Prit gjysmë minute\n3. Gati\n\nKursen ~90 minuta në javë. Garanci 2 vjet, dërgesa falas.\n\nBli tani → linku në bio',
+      'Para: 3 tenxhere, 40 minuta, lavamani plot.\nPas: 1 tigan, 15 minuta, zero rrëmujë.\n\nTigani multifunksional që zëvendëson gjysmën e kuzhinës. Praktike, jo luks.\n\nShiko ofertën →',
+    ],
   },
   personal: {
     summary: 'Founder building Vento, LimitedLabs and Amvisa in public — sharing the systems behind running 3 brands with AI.',
@@ -149,6 +161,10 @@ const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
       { pl: 'x', h: '@silverxhexhaj', f: '9.4k' },
       { pl: 'li', h: 'Silver Xhexhaj', f: '4.2k' },
       { pl: 'yt', h: 'Silver Xhexhaj', f: '1.1k' },
+    ],
+    examples: [
+      'I run content for 3 brands in 90 minutes a day.\n\nNot because I\'m fast. Because the context lives in the system, not in my head.\n\nEvery brand has a file: voice, pillars, offers, audience. The AI reads it before every post. I just approve.\n\nThe template is free — link below.',
+      'This week\'s numbers, no filter:\n\n- Vento: 3 posts, 1 flopped (carousel, too long)\n- LimitedLabs: 2 posts, 1 booked call\n- Amvisa: 4 posts, best week yet\n\nLesson: the post I almost didn\'t publish performed best. Again.',
     ],
   },
 };

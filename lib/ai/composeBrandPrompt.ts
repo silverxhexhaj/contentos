@@ -17,6 +17,30 @@ function languageInstruction(language: string): string {
   return lang ? `LANGUAGE: ${lang}.` : 'LANGUAGE: Write in the brand\'s default language.';
 }
 
+function creativityInstruction(creativity: number): string {
+  const c = Number.isFinite(creativity) ? creativity : 50;
+  if (c <= 33) {
+    return 'CREATIVITY: Low — stay close to proven, safe angles. Prioritize clarity over surprise; no experimental structures.';
+  }
+  if (c <= 66) {
+    return 'CREATIVITY: Balanced — solid proven angles with one fresh twist. Familiar structure, an unexpected detail or framing.';
+  }
+  return 'CREATIVITY: High — take real swings. Unexpected angles, bold openings, pattern breaks. Still on-brand, never generic.';
+}
+
+/**
+ * Proven hook psychologies. The three hooks must come from three DIFFERENT
+ * frameworks so they are genuinely distinct angles, not rewordings.
+ */
+const HOOK_FRAMEWORKS =
+  'HOOK FRAMEWORKS (pick 3 DIFFERENT ones — one per hook):\n' +
+  '- Curiosity gap: open a loop the reader must resolve ("The one step everyone skips…").\n' +
+  '- Contrarian: challenge a common belief the audience holds ("You don\'t need X to…").\n' +
+  '- Specific result / stat-shock: lead with a concrete number or outcome ("90 minutes a day. 3 brands.").\n' +
+  '- Story-open: drop into a scene mid-action ("Saturday, 7:40am. First cup from Thursday\'s roast.").\n' +
+  '- Direct value / listicle: promise a concrete payoff ("3 steps to a better morning brew.").\n' +
+  '- Pain-point mirror: name the exact frustration in the reader\'s words ("Still waiting 15 minutes for the iron to heat up?").';
+
 /**
  * Builds the SYSTEM prompt for a generation request, grounded in the
  * business's brand context from SEED. Guards against missing brand fields
@@ -54,6 +78,20 @@ export function composeBrandPrompt(req: GenerateRequest): string {
     if (biz.tones?.length) lines.push(`- Tones: ${biz.tones.join(', ')}`);
     if (biz.kw?.length) lines.push(`- Always favor these words/phrases when natural: ${biz.kw.join(', ')}`);
     if (biz.avoid?.length) lines.push(`- Never use these words: ${biz.avoid.join(', ')}`);
+  }
+
+  // ---- Voice examples (few-shot — the strongest voice signal we have) ----
+  const examples = (biz?.examples ?? []).filter((e) => e && e.trim()).slice(0, 3);
+  if (examples.length) {
+    lines.push('');
+    lines.push(
+      'VOICE EXAMPLES — real posts this brand loved. Study their rhythm, sentence length, formatting, emoji use and energy, then write NEW content that sounds like the same person wrote it. Never copy phrases or reuse their topics:'
+    );
+    examples.forEach((ex, i) => {
+      lines.push(`--- Example ${i + 1} ---`);
+      lines.push(ex.trim());
+    });
+    lines.push('--- End of examples ---');
   }
 
   // ---- Audience ----
@@ -128,11 +166,17 @@ export function composeBrandPrompt(req: GenerateRequest): string {
   lines.push(`- Target length: ${req.length || 'Medium'}`);
 
   lines.push('');
+  lines.push(creativityInstruction(req.creativity));
+
+  lines.push('');
+  lines.push(HOOK_FRAMEWORKS);
+
+  lines.push('');
   lines.push(formatGuidance(req.format, req.platforms));
 
   lines.push('');
   lines.push(
-    'OUTPUT: Return ONLY the structured fields via the emit_content tool — 3 distinct hooks (different angles, not rewordings of each other), 3 caption versions (V1/V2/V3, each a genuinely different angle: e.g. story-led, direct/bold, benefit-led), a relevant hashtag set, and one CTA line. Do not include any extra commentary outside the tool call.'
+    'OUTPUT: Return ONLY the structured fields via the emit_content tool — 3 distinct hooks (each from a DIFFERENT hook framework above, not rewordings of each other), 3 caption versions (V1/V2/V3, each a genuinely different angle: e.g. story-led, direct/bold, benefit-led), a relevant hashtag set, and one CTA line. Do not include any extra commentary outside the tool call.'
   );
 
   return lines.join('\n');

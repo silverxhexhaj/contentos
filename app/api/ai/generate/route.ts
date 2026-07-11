@@ -87,6 +87,48 @@ const EMIT_CONTENT_TOOL: Anthropic.Tool = {
   },
 };
 
+/**
+ * Second-pass quality gate: a critic call reviews the draft against the brand
+ * brief and platform rules, fixes the weakest parts, and re-emits the payload.
+ * Best-effort — any failure returns the first-pass draft untouched.
+ */
+async function refinePass(
+  client: Anthropic,
+  model: string,
+  brandSystem: string,
+  brief: string,
+  draft: GenerateResponse
+): Promise<{ refined: GenerateResponse; usage: Anthropic.Usage } | null> {
+  const criticSystem =
+    brandSystem +
+    '\n\nROLE CHANGE — QUALITY EDITOR PASS:\n' +
+    'You are now the senior editor reviewing a draft generation against everything above.\n' +
+    '- Check each hook: is it from a distinct framework, would it stop the scroll, does it sound like the voice examples?\n' +
+    '- Check each caption version: brand voice match, banned words, platform/format rules, language instruction, CTA quality.\n' +
+    '- Anything generic, "AI-sounding", or off-voice: rewrite it. Anything already strong: keep it EXACTLY as is.\n' +
+    '- Return the full final payload via the emit_content tool (all fields, improved where needed).';
+
+  const response = await client.messages.create({
+    model,
+    max_tokens: 2048,
+    system: criticSystem,
+    messages: [
+      {
+        role: 'user',
+        content: `BRIEF:\n${brief}\n\nDRAFT TO REVIEW:\n${JSON.stringify(draft, null, 2)}`,
+      },
+    ],
+    tools: [EMIT_CONTENT_TOOL],
+    tool_choice: { type: 'tool', name: 'emit_content' },
+  });
+
+  const toolUse = response.content.find(
+    (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
+  );
+  if (!toolUse) return null;
+  return { refined: toolUse.input as GenerateResponse, usage: response.usage };
+}
+
 export async function POST(req: Request) {
   const auth = await requireUser();
   if (!auth) {
@@ -134,7 +176,24 @@ export async function POST(req: Request) {
       return NextResponse.json(normalizeGenerateResponse(undefined, body.businessId));
     }
 
-    return NextResponse.json(normalizeGenerateResponse(toolUse.input, body.businessId));
+    let result = normalizeGenerateResponse(toolUse.input, body.businessId);
+
+    // Self-critique pass — budget-guarded and best-effort: a failure here
+    // never degrades the response below the first-pass draft.
+    if (withinBudget() && (await withinUserDailyBudget(supabase, user.id))) {
+      try {
+        const refined = await refinePass(client, model, system, userMessage, result);
+        if (refined) {
+          const refineCost = recordUsage('generate-refine', model, refined.usage);
+          await recordUserUsage(supabase, refineCost);
+          result = normalizeGenerateResponse(refined.refined, body.businessId);
+        }
+      } catch {
+        // keep the first-pass result
+      }
+    }
+
+    return NextResponse.json(result);
   } catch {
     return NextResponse.json(normalizeGenerateResponse(undefined, body?.businessId ?? 'vento'));
   }

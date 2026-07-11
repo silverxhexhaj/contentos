@@ -1,13 +1,36 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useStudioStore } from '@/lib/store/studioStore';
 import type { BizId } from '@/lib/seed/types';
 import { Card, Eyebrow, Button, Chip } from '@/components/ui';
 import { EditableChipList } from './EditableChipList';
+import {
+  requestBrandAutofill,
+  draftToPatch,
+  countPatchedFields,
+} from '@/lib/ai/brandAutofillClient';
 
 const SEED_ORDER: BizId[] = ['vento', 'limited', 'amvisa', 'personal'];
+
+const SparkleIcon = (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+    <path d="M8 1.5 L9.6 6.4 L14.5 8 L9.6 9.6 L8 14.5 L6.4 9.6 L1.5 8 L6.4 6.4 Z" />
+  </svg>
+);
+
+/** Native color inputs need #rrggbb — expand #rgb and fall back for bad values. */
+function toColorInputValue(hex: string): string {
+  const v = (hex || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) return v;
+  if (/^#[0-9a-fA-F]{3}$/.test(v)) {
+    return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+  }
+  return '#888888';
+}
 
 export default function BrandSettingsEditor() {
   const businesses = useBusinessStore((s) => s.businesses);
@@ -27,51 +50,89 @@ export default function BrandSettingsEditor() {
   const [setBiz, setSetBiz] = React.useState<BizId>(
     businesses[workspace] ? workspace : 'vento'
   );
+  const [suggesting, setSuggesting] = React.useState(false);
 
   const biz = businesses[setBiz];
+
+  async function suggestWithAI() {
+    if (!biz || suggesting) return;
+    setSuggesting(true);
+    const resp = await requestBrandAutofill({
+      name: biz.name,
+      industry: biz.industry,
+      website: biz.site || undefined,
+      description: biz.summary || biz.mission || undefined,
+    });
+
+    if (resp.error === 'unavailable') {
+      showToast('AI setup is off — add an Anthropic API key to enable suggestions');
+    } else if (resp.error === 'failed') {
+      showToast('Could not draft suggestions — try again');
+    } else {
+      const patch = draftToPatch(resp.profile, biz, 'fill');
+      const n = countPatchedFields(patch);
+      if (n === 0) {
+        showToast('Brand is already complete — nothing empty to fill');
+      } else {
+        updateBusiness(setBiz, patch);
+        showToast(
+          resp.sourced
+            ? `Filled ${n} empty section${n > 1 ? 's' : ''} from ${biz.site}`
+            : `Filled ${n} empty section${n > 1 ? 's' : ''} with AI`
+        );
+      }
+    }
+    setSuggesting(false);
+  }
 
   if (!biz) return null;
 
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '4px 28px 48px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Header row: business tabs + save */}
+      {/* Header row: business tabs + AI suggest */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         {bizOrder.map((id) => {
           const b = businesses[id];
           if (!b) return null;
-          const active = id === setBiz;
           return (
-            <Chip
-              key={id}
-              active={active}
-              leadingSwatch={b.color}
-              onClick={() => setSetBiz(id)}
-            >
+            <Chip key={id} active={id === setBiz} leadingSwatch={b.color} onClick={() => setSetBiz(id)}>
               {b.name}
             </Chip>
           );
         })}
-        <Button
-          size="sm"
-          className="ml-auto"
-          style={{ marginLeft: 'auto' }}
-          onClick={() => showToast(`Saved — AI context updated for ${biz.name}`)}
-        >
-          Save changes
-        </Button>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--ink-faint)', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#15803d' }} />
+            Changes save automatically
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            leftIcon={suggesting ? null : SparkleIcon}
+            disabled={suggesting}
+            onClick={suggestWithAI}
+          >
+            {suggesting ? (biz.site ? 'Reading your website…' : 'Drafting…') : 'Suggest with AI'}
+          </Button>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, alignItems: 'start' }}>
         {/* LEFT COLUMN */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <BrandBasicsCard bizId={setBiz} />
           <VisualIdentityCard bizId={setBiz} />
           <ToneOfVoiceCard bizId={setBiz} />
+          <VoiceExamplesCard bizId={setBiz} />
           <AudienceCard bizId={setBiz} />
         </div>
 
         {/* RIGHT COLUMN */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <AiUsesCard name={biz.name} />
+          <AiUsesCard name={biz.name} onSuggest={suggestWithAI} suggesting={suggesting} />
+          <ClientApprovalCard bizId={setBiz} />
+          <PillarsCard bizId={setBiz} />
+          <OffersCard bizId={setBiz} />
           <CtasCard bizId={setBiz} />
           <HashtagGroupsCard bizId={setBiz} />
           <DefaultPromptsCard bizId={setBiz} />
@@ -81,33 +142,216 @@ export default function BrandSettingsEditor() {
   );
 }
 
-function VisualIdentityCard({ bizId }: { bizId: BizId }) {
+// ---------------------------------------------------------------------------
+// Shared inline field
+// ---------------------------------------------------------------------------
+
+function textFieldStyle(): React.CSSProperties {
+  return {
+    width: '100%',
+    fontSize: 12,
+    lineHeight: 1.6,
+    color: 'var(--ink-secondary)',
+    background: 'var(--surface-muted, var(--border-hairline))',
+    borderRadius: 11,
+    padding: '10px 12px',
+    border: '1px solid var(--border)',
+    resize: 'vertical',
+    fontFamily: 'inherit',
+    boxSizing: 'border-box',
+  };
+}
+
+/** Textarea that keeps a local draft and persists on blur. */
+function AutosaveTextarea({
+  value,
+  onCommit,
+  rows = 3,
+  placeholder,
+}: {
+  value: string;
+  onCommit: (next: string) => void;
+  rows?: number;
+  placeholder?: string;
+}) {
+  // Sync the draft when the committed value changes (business switch or AI
+  // fill) without an effect — the React-endorsed "adjust state during render"
+  // pattern. Typing doesn't change `value` (we commit on blur), so it's safe.
+  const [draft, setDraft] = React.useState(value);
+  const [lastValue, setLastValue] = React.useState(value);
+  if (value !== lastValue) {
+    setLastValue(value);
+    setDraft(value);
+  }
+  return (
+    <textarea
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+      rows={rows}
+      style={textFieldStyle()}
+    />
+  );
+}
+
+const smallInput: React.CSSProperties = {
+  fontSize: 12,
+  padding: '6px 10px',
+  borderRadius: 8,
+  border: '1px solid var(--border-strong)',
+  background: 'var(--surface)',
+  color: 'var(--ink)',
+  boxSizing: 'border-box',
+};
+
+const removeBtn: React.CSSProperties = {
+  color: 'var(--ink-muted)',
+  background: 'none',
+  border: 'none',
+  cursor: 'pointer',
+  fontSize: 14,
+  lineHeight: 1,
+  flexShrink: 0,
+};
+
+const addBtn: React.CSSProperties = {
+  marginTop: 2,
+  padding: '4px 10px',
+  border: '1px dashed var(--border-strong)',
+  borderRadius: 999,
+  fontSize: 11,
+  color: 'var(--ink-muted)',
+  cursor: 'pointer',
+  background: 'transparent',
+  alignSelf: 'flex-start',
+};
+
+// ---------------------------------------------------------------------------
+// Cards
+// ---------------------------------------------------------------------------
+
+function BrandBasicsCard({ bizId }: { bizId: BizId }) {
   const biz = useBusinessStore((s) => s.businesses[bizId]);
-  const showToast = useAppStore((s) => s.showToast);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
   if (!biz) return null;
 
   return (
     <Card>
+      <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Brand summary</Eyebrow>
+      <AutosaveTextarea
+        value={biz.summary}
+        onCommit={(next) => updateBusiness(bizId, { summary: next })}
+        rows={2}
+        placeholder="What this business is and does…"
+      />
+      <div style={{ ...sectionLabel(), marginTop: 12 }}>Mission / positioning</div>
+      <AutosaveTextarea
+        value={biz.mission}
+        onCommit={(next) => updateBusiness(bizId, { mission: next })}
+        rows={2}
+        placeholder="The belief behind the brand…"
+      />
+    </Card>
+  );
+}
+
+function sectionLabel(): React.CSSProperties {
+  return {
+    fontFamily: 'var(--font-geist-mono)',
+    fontSize: 8.5,
+    letterSpacing: '.12em',
+    color: 'var(--ink-muted)',
+    marginBottom: 6,
+    textTransform: 'uppercase',
+  };
+}
+
+function VisualIdentityCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  // Resync local drafts when the store value changes (business switch or AI
+  // fill) via the adjust-state-during-render pattern — no effect needed.
+  const font = biz?.font ?? '';
+  const short = biz?.short ?? '';
+  const [fontDraft, setFontDraft] = React.useState(font);
+  const [shortDraft, setShortDraft] = React.useState(short);
+  const [lastFont, setLastFont] = React.useState(font);
+  const [lastShort, setLastShort] = React.useState(short);
+  if (font !== lastFont) {
+    setLastFont(font);
+    setFontDraft(font);
+  }
+  if (short !== lastShort) {
+    setLastShort(short);
+    setShortDraft(short);
+  }
+
+  if (!biz) return null;
+
+  const setColor = (idx: number, hex: string) =>
+    updateBusiness(bizId, { colors: biz.colors.map((c, i) => (i === idx ? hex : c)) });
+  const removeColor = (idx: number) =>
+    updateBusiness(bizId, { colors: biz.colors.filter((_, i) => i !== idx) });
+  const addColor = () => updateBusiness(bizId, { colors: [...biz.colors, '#7c5c3e'] });
+
+  return (
+    <Card>
       <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Visual identity</Eyebrow>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 11, flexWrap: 'wrap' }}>
-        {biz.colors.map((hex) => (
-          <div key={hex} onClick={() => showToast(`Edit color ${hex} (coming soon)`)} style={{ cursor: 'pointer' }}>
-            <div
+
+      {/* Brand palette — editable swatches */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+        {biz.colors.map((hex, idx) => (
+          <div key={idx} style={{ position: 'relative', textAlign: 'center' }}>
+            <button
+              type="button"
+              onClick={() => removeColor(idx)}
+              aria-label={`Remove ${hex}`}
               style={{
-                width: 40,
-                height: 40,
-                borderRadius: 11,
-                background: hex,
-                border: '1px solid var(--border-hairline)',
+                position: 'absolute',
+                top: -6,
+                right: -6,
+                width: 16,
+                height: 16,
+                borderRadius: '50%',
+                border: 'none',
+                background: 'var(--surface)',
+                boxShadow: '0 1px 3px rgba(0,0,0,.2)',
+                color: 'var(--ink-muted)',
+                fontSize: 11,
+                lineHeight: '14px',
+                cursor: 'pointer',
+                zIndex: 1,
               }}
-            />
-            <div style={{ fontSize: 7.5, fontFamily: 'var(--font-geist-mono)', color: 'var(--ink-muted)', textAlign: 'center', marginTop: 4 }}>
+            >
+              ×
+            </button>
+            <label style={{ cursor: 'pointer', display: 'block' }}>
+              <input
+                type="color"
+                value={toColorInputValue(hex)}
+                onChange={(e) => setColor(idx, e.target.value)}
+                style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }}
+              />
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 11,
+                  background: hex,
+                  border: '1px solid var(--border-hairline)',
+                }}
+              />
+            </label>
+            <div style={{ fontSize: 7.5, fontFamily: 'var(--font-geist-mono)', color: 'var(--ink-muted)', marginTop: 4 }}>
               {hex}
             </div>
           </div>
         ))}
-        <div
-          onClick={() => showToast('Add a brand color (coming soon)')}
+        <button
+          type="button"
+          onClick={addColor}
+          aria-label="Add a brand color"
           style={{
             width: 40,
             height: 40,
@@ -117,44 +361,60 @@ function VisualIdentityCard({ bizId }: { bizId: BizId }) {
             placeItems: 'center',
             color: 'var(--ink-muted)',
             cursor: 'pointer',
+            background: 'transparent',
           }}
         >
           +
-        </div>
+        </button>
       </div>
+
+      {/* Typography — editable */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 9 }}>
+        <span style={{ color: 'var(--ink-muted)', width: 74, flexShrink: 0 }}>Typography</span>
+        <input
+          value={fontDraft}
+          onChange={(e) => setFontDraft(e.target.value)}
+          onBlur={() => fontDraft !== biz.font && updateBusiness(bizId, { font: fontDraft })}
+          placeholder="e.g. Geist · Canela"
+          style={{ ...smallInput, flex: 1 }}
+        />
+      </div>
+
+      {/* Logo — editable initials + brand color (what renders across the app) */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-        <span style={{ color: 'var(--ink-muted)' }}>Typography</span>
-        <span style={{ fontWeight: 600 }}>{biz.font}</span>
-        <button
-          onClick={() => showToast('Change typography (coming soon)')}
-          style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer', background: 'none', border: 'none' }}
-        >
-          Change
-        </button>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginTop: 7 }}>
-        <span style={{ color: 'var(--ink-muted)' }}>Logo</span>
-        <span
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 7,
-            background: biz.color,
-            color: '#f3f6f6',
-            display: 'inline-grid',
-            placeItems: 'center',
-            fontSize: 9,
-            fontWeight: 600,
-          }}
-        >
-          {biz.short}
-        </span>
-        <button
-          onClick={() => showToast('Upload a new logo (coming soon)')}
-          style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer', background: 'none', border: 'none' }}
-        >
-          Upload
-        </button>
+        <span style={{ color: 'var(--ink-muted)', width: 74, flexShrink: 0 }}>Logo</span>
+        <label style={{ cursor: 'pointer', position: 'relative' }}>
+          <input
+            type="color"
+            value={toColorInputValue(biz.color)}
+            onChange={(e) => updateBusiness(bizId, { color: e.target.value })}
+            style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }}
+          />
+          <span
+            style={{
+              width: 26,
+              height: 26,
+              borderRadius: 7,
+              background: biz.color,
+              color: '#f3f6f6',
+              display: 'inline-grid',
+              placeItems: 'center',
+              fontSize: 10,
+              fontWeight: 600,
+            }}
+          >
+            {biz.short}
+          </span>
+        </label>
+        <input
+          value={shortDraft}
+          maxLength={3}
+          onChange={(e) => setShortDraft(e.target.value.toUpperCase())}
+          onBlur={() => shortDraft !== biz.short && updateBusiness(bizId, { short: shortDraft })}
+          placeholder="Initials"
+          style={{ ...smallInput, width: 78 }}
+        />
+        <span style={{ fontSize: 10, color: 'var(--ink-faint)' }}>Tap the mark to recolor</span>
       </div>
     </Card>
   );
@@ -163,19 +423,12 @@ function VisualIdentityCard({ bizId }: { bizId: BizId }) {
 function ToneOfVoiceCard({ bizId }: { bizId: BizId }) {
   const biz = useBusinessStore((s) => s.businesses[bizId]);
   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
-  const [styleDraft, setStyleDraft] = React.useState(biz?.style ?? '');
-
-  React.useEffect(() => {
-    setStyleDraft(biz?.style ?? '');
-  }, [bizId, biz?.style]);
-
   if (!biz) return null;
 
   return (
     <Card>
       <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Tone of voice</Eyebrow>
 
-      {/* Tones — editable, persisted */}
       <div style={{ marginBottom: 10 }}>
         <EditableChipList
           items={biz.tones}
@@ -184,27 +437,8 @@ function ToneOfVoiceCard({ bizId }: { bizId: BizId }) {
         />
       </div>
 
-      {/* Writing style — editable textarea, persisted */}
-      <textarea
-        value={styleDraft}
-        onChange={(e) => setStyleDraft(e.target.value)}
-        onBlur={() => updateBusiness(bizId, { style: styleDraft })}
-        rows={3}
-        style={{
-          width: '100%',
-          fontSize: 12,
-          lineHeight: 1.6,
-          color: 'var(--ink-secondary)',
-          background: 'var(--surface-muted, var(--border-hairline))',
-          borderRadius: 11,
-          padding: '10px 12px',
-          border: '1px solid var(--border)',
-          resize: 'vertical',
-          fontFamily: 'inherit',
-        }}
-      />
+      <AutosaveTextarea value={biz.style} onCommit={(next) => updateBusiness(bizId, { style: next })} placeholder="Writing style guidance…" />
 
-      {/* Keyword use/avoid — editable, persisted */}
       <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
         <div style={{ flex: 1, background: 'var(--border-hairline)', borderRadius: 11, padding: '10px 12px' }}>
           <div style={{ fontSize: 10, fontWeight: 600, color: '#15803d', marginBottom: 5 }}>ALWAYS</div>
@@ -227,6 +461,51 @@ function ToneOfVoiceCard({ bizId }: { bizId: BizId }) {
   );
 }
 
+function VoiceExamplesCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const examples = biz.examples ?? [];
+  const setExample = (idx: number, value: string) =>
+    updateBusiness(bizId, { examples: examples.map((e, i) => (i === idx ? value : e)) });
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 6 }}>
+        <Eyebrow>Voice examples — best posts</Eyebrow>
+        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
+          {examples.filter((e) => e.trim()).length}/3 used
+        </span>
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Paste 2–3 real posts this brand loved (yours or the client&apos;s). The AI studies their
+        rhythm and voice before every generation — this is the single biggest quality lever.
+      </div>
+      {examples.map((ex, idx) => (
+        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 7 }}>
+          <AutosaveTextarea
+            value={ex}
+            onCommit={(next) => setExample(idx, next)}
+            rows={3}
+            placeholder="Paste a post that nailed the voice…"
+          />
+          <button
+            onClick={() => updateBusiness(bizId, { examples: examples.filter((_, i) => i !== idx) })}
+            aria-label={`Remove example ${idx + 1}`}
+            style={removeBtn}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button onClick={() => updateBusiness(bizId, { examples: [...examples, ''] })} style={addBtn}>
+        + Add example post
+      </button>
+    </Card>
+  );
+}
+
 function AudienceCard({ bizId }: { bizId: BizId }) {
   const biz = useBusinessStore((s) => s.businesses[bizId]);
   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
@@ -244,34 +523,22 @@ function AudienceCard({ bizId }: { bizId: BizId }) {
     setAdding(false);
   }
 
-  function removeAudience(idx: number) {
-    updateBusiness(bizId, { aud: biz!.aud.filter((_, i) => i !== idx) });
-  }
-
   return (
     <Card>
       <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Audience</Eyebrow>
       {biz.aud.map((a, idx) => (
         <div
           key={`${a.n}-${idx}`}
-          style={{
-            border: '1px solid var(--border)',
-            borderRadius: 11,
-            padding: '9px 12px',
-            marginBottom: 7,
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 8,
-          }}
+          style={{ border: '1px solid var(--border)', borderRadius: 11, padding: '9px 12px', marginBottom: 7, display: 'flex', alignItems: 'flex-start', gap: 8 }}
         >
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{a.n}</div>
             <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>{a.d}</div>
           </div>
           <button
-            onClick={() => removeAudience(idx)}
+            onClick={() => updateBusiness(bizId, { aud: biz!.aud.filter((_, i) => i !== idx) })}
             aria-label={`Remove ${a.n}`}
-            style={{ color: 'var(--ink-muted)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13 }}
+            style={removeBtn}
           >
             ×
           </button>
@@ -279,46 +546,21 @@ function AudienceCard({ bizId }: { bizId: BizId }) {
       ))}
       {adding ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-          <input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Segment name"
-            style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--ink)' }}
-          />
-          <input
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            placeholder="Description"
-            style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--ink)' }}
-          />
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Segment name" style={smallInput} />
+          <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Description" style={smallInput} />
           <div style={{ display: 'flex', gap: 6 }}>
             <Button size="sm" onClick={addAudience}>Add</Button>
             <Button size="sm" variant="ghost" onClick={() => { setAdding(false); setName(''); setDesc(''); }}>Cancel</Button>
           </div>
         </div>
       ) : (
-        <button
-          onClick={() => setAdding(true)}
-          style={{
-            marginTop: 2,
-            padding: '4px 10px',
-            border: '1px dashed var(--border-strong)',
-            borderRadius: 999,
-            fontSize: 11,
-            color: 'var(--ink-muted)',
-            cursor: 'pointer',
-            background: 'transparent',
-          }}
-        >
-          + Add segment
-        </button>
+        <button onClick={() => setAdding(true)} style={addBtn}>+ Add segment</button>
       )}
     </Card>
   );
 }
 
-function AiUsesCard({ name }: { name: string }) {
+function AiUsesCard({ name, onSuggest, suggesting }: { name: string; onSuggest: () => void; suggesting: boolean }) {
   return (
     <Card style={{ background: '#0b0f10', color: '#f3f6f6', border: 'none' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 600 }}>
@@ -328,9 +570,198 @@ function AiUsesCard({ name }: { name: string }) {
         What the AI uses automatically
       </div>
       <div style={{ fontSize: 11.5, lineHeight: 1.7, color: 'rgba(243,246,246,.75)', marginTop: 8 }}>
-        Voice &amp; tone · content pillars · audience segments · keyword rules · active offers · preferred
-        CTAs — applied to every generation for {name}, no prompting needed.
+        Voice &amp; tone · best-post examples · content pillars · audience segments · keyword rules ·
+        active offers · preferred CTAs — applied to every generation for {name}, no prompting needed.
       </div>
+      <button
+        onClick={onSuggest}
+        disabled={suggesting}
+        style={{
+          marginTop: 11,
+          fontSize: 11,
+          fontWeight: 600,
+          color: '#4fd1c5',
+          background: 'rgba(79,209,197,.1)',
+          border: '1px solid rgba(79,209,197,.3)',
+          borderRadius: 999,
+          padding: '5px 12px',
+          cursor: suggesting ? 'default' : 'pointer',
+          opacity: suggesting ? 0.6 : 1,
+        }}
+      >
+        {suggesting ? 'Drafting…' : '✨ Fill blanks with AI'}
+      </button>
+    </Card>
+  );
+}
+
+function ClientApprovalCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  const showToast = useAppStore((s) => s.showToast);
+  if (!biz) return null;
+
+  const token = biz.shareToken;
+  const reviewUrl = token
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/review/${token}`
+    : '';
+
+  function enableLink() {
+    const newToken = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '');
+    updateBusiness(bizId, { shareToken: newToken });
+    showToast('Client review link created');
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(reviewUrl);
+      showToast('Review link copied — send it to your client');
+    } catch {
+      showToast('Could not copy — select the link manually');
+    }
+  }
+
+  function disableLink() {
+    updateBusiness(bizId, { shareToken: undefined });
+    showToast('Review link disabled');
+  }
+
+  return (
+    <Card>
+      <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Client approval</Eyebrow>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Share a private link where your client reviews upcoming posts and taps Approve or
+        Request changes — no login needed. Send posts there with &ldquo;Send for approval&rdquo; in the Studio.
+      </div>
+      {token ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div
+            style={{
+              fontSize: 10.5,
+              fontFamily: 'var(--font-geist-mono)',
+              color: 'var(--accent)',
+              background: 'var(--border-hairline)',
+              borderRadius: 9,
+              padding: '8px 10px',
+              wordBreak: 'break-all',
+            }}
+          >
+            {reviewUrl}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <Button size="sm" variant="primary" onClick={copyLink}>Copy link</Button>
+            <Button size="sm" variant="ghost" onClick={disableLink}>Disable</Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="sm" variant="primary" onClick={enableLink}>
+          Create review link
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function PillarsCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const total = biz.pillars.reduce((sum, p) => sum + (Number(p.pct) || 0), 0);
+  const setPillar = (idx: number, patch: Partial<{ n: string; pct: number }>) =>
+    updateBusiness(bizId, { pillars: biz.pillars.map((p, i) => (i === idx ? { ...p, ...patch } : p)) });
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 9 }}>
+        <Eyebrow>Content pillars</Eyebrow>
+        <span
+          style={{
+            marginLeft: 'auto',
+            fontFamily: 'var(--font-geist-mono)',
+            fontSize: 10,
+            color: Math.abs(total - 100) <= 1 ? 'var(--ink-muted)' : '#b45309',
+          }}
+        >
+          {total}%
+        </span>
+      </div>
+      {biz.pillars.map((p, idx) => (
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+          <input
+            value={p.n}
+            onChange={(e) => setPillar(idx, { n: e.target.value })}
+            placeholder="Pillar"
+            style={{ ...smallInput, flex: 1 }}
+          />
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={p.pct}
+            onChange={(e) => setPillar(idx, { pct: Number(e.target.value) })}
+            style={{ ...smallInput, width: 58, textAlign: 'right' }}
+          />
+          <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>%</span>
+          <button
+            onClick={() => updateBusiness(bizId, { pillars: biz.pillars.filter((_, i) => i !== idx) })}
+            aria-label={`Remove ${p.n}`}
+            style={removeBtn}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button onClick={() => updateBusiness(bizId, { pillars: [...biz.pillars, { n: '', pct: 0 }] })} style={addBtn}>
+        + Add pillar
+      </button>
+    </Card>
+  );
+}
+
+function OffersCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const setOffer = (idx: number, patch: Partial<{ n: string; d: string; s: string }>) =>
+    updateBusiness(bizId, { offers: biz.offers.map((o, i) => (i === idx ? { ...o, ...patch } : o)) });
+
+  return (
+    <Card>
+      <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Offers &amp; products</Eyebrow>
+      {biz.offers.map((o, idx) => {
+        const isLive = o.s === 'Live';
+        return (
+          <div key={idx} style={{ border: '1px solid var(--border)', borderRadius: 11, padding: '9px 12px', marginBottom: 7, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input value={o.n} onChange={(e) => setOffer(idx, { n: e.target.value })} placeholder="Offer name" style={{ ...smallInput, flex: 1 }} />
+              <button
+                onClick={() => setOffer(idx, { s: isLive ? 'Draft' : 'Live' })}
+                style={{
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  fontSize: 9.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: '1px solid transparent',
+                  background: isLive ? '#e9f6ee' : 'var(--border-hairline)',
+                  color: isLive ? '#15803d' : 'var(--ink-muted)',
+                }}
+              >
+                {o.s}
+              </button>
+              <button onClick={() => updateBusiness(bizId, { offers: biz.offers.filter((_, i) => i !== idx) })} aria-label={`Remove ${o.n}`} style={removeBtn}>
+                ×
+              </button>
+            </div>
+            <input value={o.d} onChange={(e) => setOffer(idx, { d: e.target.value })} placeholder="Description · price" style={smallInput} />
+          </div>
+        );
+      })}
+      <button onClick={() => updateBusiness(bizId, { offers: [...biz.offers, { n: '', d: '', s: 'Draft' }] })} style={addBtn}>
+        + Add offer
+      </button>
     </Card>
   );
 }
@@ -354,70 +785,88 @@ function CtasCard({ bizId }: { bizId: BizId }) {
 
 function HashtagGroupsCard({ bizId }: { bizId: BizId }) {
   const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
   if (!biz) return null;
+
+  const setGroup = (idx: number, patch: Partial<{ n: string; tags: string }>) =>
+    updateBusiness(bizId, { tagGroups: biz.tagGroups.map((g, i) => (i === idx ? { ...g, ...patch } : g)) });
 
   return (
     <Card>
       <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Hashtag groups</Eyebrow>
       {biz.tagGroups.map((g, idx) => (
-        <div
-          key={`${g.n}-${idx}`}
-          style={{
-            display: 'flex',
-            alignItems: 'baseline',
-            gap: 10,
-            padding: '7px 0',
-            borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)',
-          }}
-        >
-          <span style={{ fontSize: 11.5, fontWeight: 600, width: 64, flexShrink: 0 }}>{g.n}</span>
-          <span style={{ flex: 1, fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--accent)' }}>{g.tags}</span>
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+          <input value={g.n} onChange={(e) => setGroup(idx, { n: e.target.value })} placeholder="Name" style={{ ...smallInput, width: 90, flexShrink: 0 }} />
+          <input
+            value={g.tags}
+            onChange={(e) => setGroup(idx, { tags: e.target.value })}
+            placeholder="#tag #tag"
+            style={{ ...smallInput, flex: 1, fontFamily: 'var(--font-geist-mono)', fontSize: 10.5, color: 'var(--accent)' }}
+          />
+          <button onClick={() => updateBusiness(bizId, { tagGroups: biz.tagGroups.filter((_, i) => i !== idx) })} aria-label={`Remove ${g.n}`} style={removeBtn}>
+            ×
+          </button>
         </div>
       ))}
+      <button onClick={() => updateBusiness(bizId, { tagGroups: [...biz.tagGroups, { n: '', tags: '' }] })} style={addBtn}>
+        + Add group
+      </button>
     </Card>
   );
 }
 
 function DefaultPromptsCard({ bizId }: { bizId: BizId }) {
+  const router = useRouter();
   const biz = useBusinessStore((s) => s.businesses[bizId]);
-  const showToast = useAppStore((s) => s.showToast);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  const setWorkspace = useAppStore((s) => s.setWorkspace);
+  const loadStudio = useStudioStore((s) => s.loadStudio);
   if (!biz) return null;
+
+  const setPrompt = (idx: number, value: string) =>
+    updateBusiness(bizId, { prompts: biz.prompts.map((p, i) => (i === idx ? value : p)) });
+
+  const runPrompt = (p: string) => {
+    setWorkspace(bizId);
+    loadStudio({ biz: bizId, prompt: p, generate: true });
+    router.push('/create');
+  };
 
   return (
     <Card>
-      <Eyebrow style={{ display: 'block', marginBottom: 5 }}>Default prompts</Eyebrow>
+      <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Default prompts</Eyebrow>
       {biz.prompts.map((p, idx) => (
-        <div
-          key={`${p}-${idx}`}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '8px 0',
-            borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)',
-          }}
-        >
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="var(--accent)" style={{ flexShrink: 0 }}>
             <path d="M8 1.5 L9.6 6.4 L14.5 8 L9.6 9.6 L8 14.5 L6.4 9.6 L1.5 8 L6.4 6.4 Z" />
           </svg>
-          <span style={{ flex: 1, fontSize: 12, fontWeight: 500 }}>{p}</span>
+          <input value={p} onChange={(e) => setPrompt(idx, e.target.value)} placeholder="Prompt idea" style={{ ...smallInput, flex: 1 }} />
           <button
-            onClick={() => showToast(`Using prompt: "${p}"`)}
+            onClick={() => runPrompt(p)}
+            disabled={!p.trim()}
             style={{
               fontSize: 10.5,
               fontWeight: 600,
               color: 'var(--accent)',
-              cursor: 'pointer',
+              cursor: p.trim() ? 'pointer' : 'default',
               border: '1px solid rgba(11,126,133,.35)',
               borderRadius: 999,
               padding: '3px 10px',
               background: 'none',
+              opacity: p.trim() ? 1 : 0.4,
+              flexShrink: 0,
             }}
           >
             Use
           </button>
+          <button onClick={() => updateBusiness(bizId, { prompts: biz.prompts.filter((_, i) => i !== idx) })} aria-label="Remove prompt" style={removeBtn}>
+            ×
+          </button>
         </div>
       ))}
+      <button onClick={() => updateBusiness(bizId, { prompts: [...biz.prompts, ''] })} style={addBtn}>
+        + Add prompt
+      </button>
     </Card>
   );
 }

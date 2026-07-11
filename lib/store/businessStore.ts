@@ -90,6 +90,7 @@ export const useBusinessStore = create<BusinessState>((set, get) => ({
       pillars: [],
       offers: [],
       accounts: [],
+      examples: [],
     };
 
     set((state) => ({ businesses: { ...state.businesses, [id]: business } }));

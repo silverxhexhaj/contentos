@@ -33,6 +33,8 @@ export type PostStatus =
   | "draft"
   | "progress"
   | "ready"
+  | "approval"
+  | "approved"
   | "scheduled"
   | "published"
   | "failed";
@@ -107,6 +109,10 @@ export interface DbBusiness {
   offers: Offer[];
   defaultPrompts: string[];
   accounts: Account[];
+  /** "Best posts" voice examples, injected as few-shot into generations. */
+  examplePosts: string[];
+  /** Public token for the client review link; null until approval is enabled. */
+  shareToken: string | null;
 
   createdAt: string;
   updatedAt: string;
@@ -135,6 +141,8 @@ export interface DbPost {
   camp: string | null;
   er: string | null;
   reach: string | null;
+  /** Client feedback from the review page (set when changes are requested). */
+  feedback: string | null;
 
   createdAt: string;
   updatedAt: string;

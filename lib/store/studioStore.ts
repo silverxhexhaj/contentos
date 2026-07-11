@@ -105,6 +105,7 @@ export interface StudioState {
   genImage: () => Promise<void>;
   loadStudio: (partial: Partial<Omit<StudioState, 'generate'>> & { generate?: boolean }) => void;
   saveDraft: () => void;
+  sendForApproval: () => void;
   schedule: (day: number, time: string) => void;
   publishNow: () => void;
   reset: () => void;
@@ -406,6 +407,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     useAppStore.getState().showToast(`Draft saved to ${biz?.name ?? state.biz}`);
   },
 
+  sendForApproval: () => {
+    const state = get();
+    const post = buildPostFromState(state, { status: 'approval' });
+    usePostsStore.getState().addPost(post);
+    const biz = getBusiness(state.biz);
+    const hasLink = Boolean(useBusinessStore.getState().businesses[state.biz as BizId]?.shareToken);
+    useAppStore
+      .getState()
+      .showToast(
+        hasLink
+          ? `Sent for approval — visible on ${biz?.name ?? state.biz}'s review link`
+          : 'Sent for approval — create the review link in Settings to share it'
+      );
+  },
+
   schedule: (day, time) => {
     const state = get();
     const post = buildPostFromState(state, { status: 'scheduled', day, time });
@@ -425,7 +441,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const platform = getPlatform(state.plats[0]);
     useAppStore
       .getState()
-      .showToast(`Published to ${platform?.name ?? state.plats[0]} · @${biz?.handle ?? ''}`);
+      .showToast(
+        `Marked as published for ${platform?.name ?? state.plats[0]} · @${biz?.handle ?? ''} (simulation — live publishing coming soon)`
+      );
   },
 
   reset: () =>

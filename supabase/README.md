@@ -23,6 +23,12 @@ Migrations (idempotent — safe to re-run):
   uploaded assets, with RLS on both the table and `storage.objects` (per-user
   folder isolation). Required for the Media Library upload feature; until it's
   applied, the app tolerates its absence and shows only the demo placeholders.
+- `0005_examples_review.sql` — `business.example_posts` (the "best posts" voice
+  bank injected as few-shot examples into generations), `business.share_token`
+  (the public client review link `/review/<token>`), and `post.feedback` (client
+  comments from "Request changes"). Until it's applied, the app tolerates its
+  absence: brand/post saves still work, but voice examples and the review link
+  don't persist.
 
 ## Seeding
 

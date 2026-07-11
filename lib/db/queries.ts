@@ -63,6 +63,8 @@ interface BusinessRow {
   offers: Offer[];
   default_prompts: string[];
   accounts: Account[];
+  example_posts: string[];
+  share_token: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -85,6 +87,7 @@ interface PostRow {
   camp: string | null;
   er: string | null;
   reach: string | null;
+  feedback: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -147,6 +150,8 @@ function mapBusiness(row: BusinessRow): DbBusiness {
     offers: row.offers ?? [],
     defaultPrompts: row.default_prompts ?? [],
     accounts: row.accounts ?? [],
+    examplePosts: row.example_posts ?? [],
+    shareToken: row.share_token,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -171,6 +176,7 @@ function mapPost(row: PostRow): DbPost {
     camp: row.camp,
     er: row.er,
     reach: row.reach,
+    feedback: row.feedback,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -248,6 +254,8 @@ export function businessRowToApp(row: DbBusiness): SeedBusiness {
       h: a.handle,
       f: a.followers,
     })),
+    examples: row.examplePosts,
+    shareToken: row.shareToken ?? undefined,
   };
 }
 
@@ -285,6 +293,8 @@ export function appBusinessToRow(
       handle: a.h,
       followers: a.f,
     })),
+    example_posts: biz.examples ?? [],
+    share_token: biz.shareToken ?? null,
   };
 }
 
@@ -307,6 +317,7 @@ export function postRowToApp(row: DbPost): SeedPost {
     hashtags: row.hashtags.length ? row.hashtags : undefined,
     cta: row.cta ?? undefined,
     imageUrl: row.imageUrl ?? undefined,
+    feedback: row.feedback ?? undefined,
   };
 }
 
@@ -333,6 +344,7 @@ export function appPostToRow(
     camp: post.camp,
     er: post.er,
     reach: post.reach,
+    feedback: post.feedback ?? null,
   };
 }
 
@@ -444,8 +456,56 @@ export async function getIdeas(client: SupabaseClient): Promise<DbIdea[]> {
 }
 
 // ---------------------------------------------------------------------------
+// Client review (public share link) helpers — used with the service-role
+// client from server code only; they filter explicitly since RLS is bypassed.
+// ---------------------------------------------------------------------------
+
+/** Look up a business by its public review share token. */
+export async function getBusinessByShareToken(
+  client: SupabaseClient,
+  token: string
+): Promise<DbBusiness | null> {
+  const { data, error } = await client
+    .from("business")
+    .select("*")
+    .eq("share_token", token)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ? mapBusiness(data as BusinessRow) : null;
+}
+
+/** Posts awaiting / past client review for one business (owner-scoped). */
+export async function getReviewPosts(
+  client: SupabaseClient,
+  userId: string,
+  biz: string
+): Promise<DbPost[]> {
+  const { data, error } = await client
+    .from("post")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("biz", biz)
+    .in("status", ["approval", "approved"])
+    .order("day", { ascending: true })
+    .order("time", { ascending: true });
+
+  if (error) throw error;
+  return (data as PostRow[]).map(mapPost);
+}
+
+// ---------------------------------------------------------------------------
 // Mutation helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * "Column does not exist" until migration 0005 is applied — surfaced as
+ * Postgres 42703 on reads and PostgREST PGRST204 (schema-cache miss) on
+ * inserts/upserts.
+ */
+function isMissingColumnError(error: { code?: string } | null): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
 
 /** Insert or update a business (keyed by `user_id, slug`). */
 export async function upsertBusiness(
@@ -454,11 +514,26 @@ export async function upsertBusiness(
   userId: string
 ): Promise<DbBusiness> {
   const row = appBusinessToRow(business, userId);
-  const { data, error } = await client
+  let { data, error } = await client
     .from("business")
     .upsert(row, { onConflict: "user_id,slug" })
     .select("*")
     .single();
+
+  // Pre-0005 schema: retry without the new columns so existing brand-settings
+  // saves keep working (voice examples / review link won't persist until the
+  // migration is applied).
+  if (isMissingColumnError(error)) {
+    console.warn(
+      "Supabase migration 0005_examples_review.sql not applied yet — saving without example_posts/share_token."
+    );
+    const { example_posts: _examples, share_token: _token, ...legacyRow } = row;
+    ({ data, error } = await client
+      .from("business")
+      .upsert(legacyRow, { onConflict: "user_id,slug" })
+      .select("*")
+      .single());
+  }
 
   if (error) throw error;
   return mapBusiness(data as BusinessRow);
@@ -471,11 +546,24 @@ export async function upsertPost(
   userId: string
 ): Promise<DbPost> {
   const row = appPostToRow(post, userId);
-  const { data, error } = await client
+  let { data, error } = await client
     .from("post")
     .upsert(row, { onConflict: "id" })
     .select("*")
     .single();
+
+  // Pre-0005 schema fallback (see upsertBusiness).
+  if (isMissingColumnError(error)) {
+    console.warn(
+      "Supabase migration 0005_examples_review.sql not applied yet — saving post without feedback."
+    );
+    const { feedback: _feedback, ...legacyRow } = row;
+    ({ data, error } = await client
+      .from("post")
+      .upsert(legacyRow, { onConflict: "id" })
+      .select("*")
+      .single());
+  }
 
   if (error) throw error;
   return mapPost(data as PostRow);

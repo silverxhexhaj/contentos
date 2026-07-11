@@ -17,6 +17,8 @@ export type StatusId =
   | 'draft'
   | 'progress'
   | 'ready'
+  | 'approval'
+  | 'approved'
   | 'scheduled'
   | 'published'
   | 'failed';
@@ -80,6 +82,8 @@ export interface SeedPost {
   cta?: string;
   /** Public URL of the post's AI-generated / selected image (studio-created posts). */
   imageUrl?: string;
+  /** Client feedback left on the review page when changes were requested. */
+  feedback?: string;
 }
 
 // ---- SKILLS ----
@@ -181,6 +185,16 @@ export interface SeedBrandSettings {
   pillars: Pillar[];
   offers: Offer[];
   accounts: Account[];
+  /**
+   * "Best posts" bank — real posts (pasted by the user) that nailed the brand
+   * voice. Injected as few-shot examples into every generation.
+   */
+  examples: string[];
+  /**
+   * Public token for the client review link (/review/<token>). Absent until
+   * the user enables client approval for this business.
+   */
+  shareToken?: string;
 }
 
 // Business merged with its full brand context (used by businesses.ts)

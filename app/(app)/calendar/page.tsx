@@ -14,15 +14,17 @@ import { usePostsStore } from '@/lib/store/postsStore';
 import { useUiStore } from '@/lib/store/uiStore';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { decoratePost, type DecoratedPost } from '@/lib/posts/decorate';
-import type { BizId, PlatformId, StatusId } from '@/lib/seed/types';
+import type { BizId, PlatformId, SeedPost, StatusId } from '@/lib/seed/types';
+import type { PlannedPost, PlanWeekResponse } from '@/app/api/ai/plan-week/route';
 import CalendarHeader, { type CalView } from '@/components/calendar/CalendarHeader';
 import FilterRow from '@/components/calendar/FilterRow';
 import MonthGrid from '@/components/calendar/MonthGrid';
 import WeekView from '@/components/calendar/WeekView';
 import UnscheduledSidebar from '@/components/calendar/UnscheduledSidebar';
 
-const ON_CAL: StatusId[] = ['scheduled', 'published', 'ready', 'progress'];
+const ON_CAL: StatusId[] = ['scheduled', 'published', 'ready', 'progress', 'approval', 'approved'];
 const UNSCHED: StatusId[] = ['draft', 'idea', 'failed'];
 
 export default function CalendarPage() {
@@ -37,6 +39,7 @@ export default function CalendarPage() {
   const [calBiz, setCalBiz] = useState<BizId | 'all'>('all');
   const [calPlats, setCalPlats] = useState<Set<PlatformId>>(new Set());
   const [best, setBest] = useState(false);
+  const [planning, setPlanning] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
@@ -76,6 +79,71 @@ export default function CalendarPage() {
     router.push('/create');
   };
 
+  const planWeek = async () => {
+    if (planning) return;
+
+    // Plan for a specific business: the calendar filter wins, then the
+    // global workspace; 'all' can't be planned in one voice.
+    const workspace = useAppStore.getState().workspace;
+    const targetBiz = calBiz !== 'all' ? calBiz : workspace !== 'all' ? workspace : null;
+    if (!targetBiz) {
+      showToast('Filter to one business first — the plan is written in its voice');
+      return;
+    }
+    const brand = useBusinessStore.getState().businesses[targetBiz];
+    if (!brand) {
+      showToast('Business not found');
+      return;
+    }
+
+    setPlanning(true);
+    try {
+      const res = await fetch('/api/ai/plan-week', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ businessId: targetBiz, brand }),
+      });
+      if (!res.ok) throw new Error('failed');
+      const data = (await res.json()) as PlanWeekResponse;
+      if (data.error === 'unavailable') {
+        showToast('AI planning is off — add an Anthropic API key to enable it');
+        return;
+      }
+      if (data.error || !data.posts.length) throw new Error('failed');
+
+      const now = new Date();
+      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const addPost = usePostsStore.getState().addPost;
+
+      for (const p of data.posts as PlannedPost[]) {
+        const day = Math.min(now.getDate() + 1 + (p.dayOffset ?? 0), daysInMonth);
+        const post: SeedPost = {
+          id: `p_${Math.random().toString(36).slice(2, 10)}`,
+          biz: targetBiz,
+          pl: (['ig', 'li', 'x', 'tt', 'fb', 'yt'].includes(p.platform) ? p.platform : 'ig') as PlatformId,
+          type: p.type || 'Post',
+          day,
+          time: /^\d{2}:\d{2}$/.test(p.time) ? p.time : '10:00',
+          status: 'ready',
+          title: p.title || (p.caption.split('\n')[0] || '').slice(0, 64),
+          camp: '',
+          er: '',
+          reach: '',
+          hook: p.hook || undefined,
+          caption: p.caption || undefined,
+          hashtags: p.hashtags?.length ? p.hashtags : undefined,
+          cta: p.cta || undefined,
+        };
+        addPost(post);
+      }
+      showToast(`Planned ${data.posts.length} posts for ${brand.name} — review them on the calendar`);
+    } catch {
+      showToast('Could not plan the week — try again');
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   const onDragEnd = (e: DragEndEvent) => {
     const day = e.over?.data.current?.day as number | undefined;
     if (day == null) return;
@@ -103,6 +171,8 @@ export default function CalendarPage() {
         onPrev={() => showToast('Prototype data covers July 2026')}
         onNext={() => showToast('Prototype data covers July 2026')}
         onNewPost={() => newPost()}
+        onPlanWeek={planWeek}
+        planning={planning}
       />
 
       <FilterRow

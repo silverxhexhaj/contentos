@@ -73,3 +73,48 @@ export interface GenerateImageErrorResponse {
    */
   error: 'unavailable' | 'quota' | 'failed';
 }
+
+// ---- Smart brand autofill (Brand Settings + new-business setup) ----
+
+export interface BrandAutofillRequest {
+  name: string;
+  industry: string;
+  /** Business website — fetched server-side to ground the profile when present. */
+  website?: string;
+  /** Optional free-text the user typed about the business. */
+  description?: string;
+}
+
+/**
+ * AI-drafted brand profile. A subset of `SeedBrandSettings` (short-key shape)
+ * the model fills so the result can be merged straight into a business via
+ * `updateBusiness`. `accounts` is intentionally excluded — that's connected,
+ * not inferred.
+ */
+export interface BrandProfileDraft {
+  summary: string;
+  mission: string;
+  style: string;
+  tones: string[];
+  colors: string[];
+  font: string;
+  aud: { n: string; d: string }[];
+  kw: string[];
+  avoid: string[];
+  ctas: string[];
+  tagGroups: { n: string; tags: string }[];
+  prompts: string[];
+  pillars: { n: string; pct: number }[];
+  offers: { n: string; d: string; s: string }[];
+}
+
+export interface BrandAutofillResponse {
+  profile: BrandProfileDraft;
+  /** True when the draft was grounded in fetched website content. */
+  sourced: boolean;
+  /**
+   * 'unavailable' — no API key or the daily/monthly budget is spent; the UI
+   * keeps manual entry. 'failed' — the model call errored.
+   */
+  error?: 'unavailable' | 'failed';
+}

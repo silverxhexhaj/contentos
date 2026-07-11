@@ -41,6 +41,7 @@ export function PreviewPanel() {
 
   const setPreview = useStudioStore((s) => s.setPreview);
   const saveDraft = useStudioStore((s) => s.saveDraft);
+  const sendForApproval = useStudioStore((s) => s.sendForApproval);
   const schedule = useStudioStore((s) => s.schedule);
   const publishNow = useStudioStore((s) => s.publishNow);
 
@@ -48,6 +49,8 @@ export function PreviewPanel() {
 
   const [modalOpen, setModalOpen] = React.useState(false);
   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
+  const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
+  const [customDateTime, setCustomDateTime] = React.useState('');
 
   // DB-backed business (user-created ones aren't in SEED).
   const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
@@ -77,18 +80,41 @@ export function PreviewPanel() {
     requireGenerated(() => publishNow());
   }
 
+  function handleSendForApproval() {
+    requireGenerated(() => sendForApproval());
+  }
+
+  function handleCopy() {
+    requireGenerated(async () => {
+      const parts = [captionLive || caption];
+      if (hashtags.length) parts.push(hashtags.join(' '));
+      try {
+        await navigator.clipboard.writeText(parts.filter(Boolean).join('\n\n'));
+        showToast('Caption + hashtags copied');
+      } catch {
+        showToast('Could not copy to clipboard');
+      }
+    });
+  }
+
   function handleAddToCampaign() {
     showToast('Added to a new campaign');
   }
 
   function handleConfirmSchedule() {
+    if (customPickerOpen && customDateTime) {
+      const dt = new Date(customDateTime);
+      if (!Number.isNaN(dt.getTime())) {
+        const hh = String(dt.getHours()).padStart(2, '0');
+        const mm = String(dt.getMinutes()).padStart(2, '0');
+        schedule(dt.getDate(), `${hh}:${mm}`);
+        setModalOpen(false);
+        return;
+      }
+    }
     const slot = SCHEDULE_SLOTS.find((s) => s.key === selectedSlot) ?? SCHEDULE_SLOTS[1];
     schedule(slot.day, slot.time);
     setModalOpen(false);
-  }
-
-  function handlePickCustom() {
-    showToast('Custom date & time picker — coming soon');
   }
 
   const previewProps = {
@@ -235,6 +261,37 @@ export function PreviewPanel() {
           </button>
           <button
             type="button"
+            onClick={handleCopy}
+            className="text-center font-semibold transition-colors duration-150"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: 'var(--ink-secondary)',
+              background: 'var(--bg)',
+            }}
+          >
+            Copy caption
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-[7px]">
+          <button
+            type="button"
+            onClick={handleSendForApproval}
+            className="text-center font-semibold transition-colors duration-150"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: '#c2620b',
+              border: '1px solid rgba(194,98,11,.4)',
+            }}
+          >
+            Send for approval
+          </button>
+          <button
+            type="button"
             onClick={handleOpenSchedule}
             className="text-center font-semibold transition-colors duration-150"
             style={{
@@ -263,6 +320,9 @@ export function PreviewPanel() {
           }}
         >
           Publish now
+          <span style={{ fontSize: 9, fontWeight: 500, opacity: 0.75, marginLeft: 6 }}>
+            simulated
+          </span>
         </button>
       </div>
 
@@ -328,20 +388,38 @@ export function PreviewPanel() {
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={handlePickCustom}
-              className="text-center transition-colors duration-150"
-              style={{
-                padding: '10px 12px',
-                borderRadius: 11,
-                border: '1px dashed var(--ink-faint)',
-                fontSize: 12,
-                color: 'var(--ink-muted)',
-              }}
-            >
-              Pick a custom date &amp; time…
-            </button>
+            {customPickerOpen ? (
+              <input
+                type="datetime-local"
+                value={customDateTime}
+                onChange={(e) => setCustomDateTime(e.target.value)}
+                autoFocus
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 11,
+                  border: '1px solid var(--accent)',
+                  fontSize: 12.5,
+                  color: 'var(--ink)',
+                  background: 'rgba(11,126,133,.06)',
+                  fontFamily: 'inherit',
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCustomPickerOpen(true)}
+                className="text-center transition-colors duration-150"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 11,
+                  border: '1px dashed var(--ink-faint)',
+                  fontSize: 12,
+                  color: 'var(--ink-muted)',
+                }}
+              >
+                Pick a custom date &amp; time…
+              </button>
+            )}
           </div>
         </div>
       </Modal>

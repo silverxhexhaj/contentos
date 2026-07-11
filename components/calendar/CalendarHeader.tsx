@@ -12,6 +12,8 @@ export function CalendarHeader({
   onPrev,
   onNext,
   onNewPost,
+  onPlanWeek,
+  planning,
 }: {
   view: CalView;
   onViewChange: (v: CalView) => void;
@@ -20,6 +22,8 @@ export function CalendarHeader({
   onPrev: () => void;
   onNext: () => void;
   onNewPost: () => void;
+  onPlanWeek: () => void;
+  planning: boolean;
 }) {
   const monthLabel = view === 'month' ? 'July 2026' : 'Jul 6 – 12, 2026';
 
@@ -89,6 +93,9 @@ export function CalendarHeader({
         <Chip active={best} onClick={onToggleBest}>
           Best times
         </Chip>
+        <Button size="sm" variant="primary" disabled={planning} onClick={onPlanWeek}>
+          {planning ? 'Planning…' : '✨ Plan my week'}
+        </Button>
         <Button size="sm" onClick={onNewPost}>
           + New post
         </Button>
