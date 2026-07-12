@@ -3,7 +3,7 @@ import type { BizId, SeedBrandSettings, SeedBusiness, SeedBusinessCore } from '.
 // BIZ
 const BIZ_CORE: Record<BizId, SeedBusinessCore> = {
   personal: { id: 'personal', name: 'Silver Xhexhaj', short: 'SX', color: '#3f4a54', industry: 'Personal brand', site: 'silverxhexhaj.com', handle: 'silverxhexhaj', caption: 'Personal', followers: '9.4k' },
-  vento: { id: 'vento', name: 'Vento Caffè', short: 'V', color: '#7c5c3e', industry: 'Coffee subscription', site: 'ventocaffe.com', handle: 'ventocaffe', caption: 'Coffee subscription', followers: '12.4k' },
+  vento: { id: 'vento', name: 'Vento Caffè', short: 'V', color: '#1a1a1a', industry: 'Coffee cialde subscription', site: 'ventocaffe.com', handle: 'ventocaffe', caption: 'Coffee cialde subscription', followers: '12.4k' },
   limited: { id: 'limited', name: 'LimitedLabs', short: 'L', color: '#101013', industry: 'AI agency · brand · software', site: 'limitedlabs.io', handle: 'limitedlabs', caption: 'AI agency', followers: '7.1k' },
   amvisa: { id: 'amvisa', name: 'Amvisa', short: 'A', color: '#b45309', industry: 'Home & kitchen marketplace', site: 'amvisa.shop', handle: 'amvisa.shop', caption: 'Home e-commerce', followers: '18.9k' },
 };
@@ -11,34 +11,45 @@ const BIZ_CORE: Record<BizId, SeedBusinessCore> = {
 // BS
 const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
   vento: {
-    summary: 'Specialty coffee subscription roasting weekly in Tirana, shipping across the Balkans within 48h of roast.',
-    mission: 'Make the morning ritual sacred again — fresh, traceable coffee without the snobbery.',
-    style: 'Warm, sensory, unhurried. Albanian first, English second. Short sentences. Zero jargon.',
-    colors: ['#7c5c3e', '#c89f6f', '#2f2a25', '#f5efe6'],
-    font: 'Canela (display) · Geist (UI)',
-    tones: ['Warm', 'Sensory', 'Unhurried'],
+    summary:
+      'Premium Italian ESE cialde delivered monthly across Albania — free Didiesse espresso machine with every subscription.',
+    mission:
+      'Make premium espresso effortless for businesses and homes — machine included, pods on schedule.',
+    style:
+      'Clear, premium, practical. Albanian first where natural; English for B2B. Short benefits, concrete numbers (pods, Lekë, delivery). Zero roast-snob jargon.',
+    colors: ['#1a1a1a', '#25D366', '#009246', '#fafafa'],
+    font: 'Inter',
+    tones: ['Premium', 'Practical', 'Reliable'],
     aud: [
-      { n: 'Urban professionals 25–40', d: 'Ritual seekers who value convenience + quality' },
-      { n: 'Home-brew hobbyists', d: 'Gear owners who care about origin and recipes' },
+      { n: 'Hotels & hospitality', d: 'Need consistent espresso for guests without barista overhead' },
+      { n: 'Offices & coworking', d: 'Want quality coffee for teams with simple monthly reorder' },
+      { n: 'Salons, clinics & spas', d: 'Client-facing spaces that use espresso as hospitality' },
+      { n: 'Homes', d: 'Want real Italian espresso without buying a machine upfront' },
     ],
-    kw: ['pjekje e freskët', 'single-origin', 'ritual', '48h roast-to-door'],
-    avoid: ['cheap', 'deal', 'instant', 'discount'],
-    ctas: ['Abonohu →', 'Provo pjekjen e korrikut', 'Zbulo origjinën'],
+    kw: ['cialde', 'espresso machine free', 'monthly delivery', 'Didiesse', 'ESE pods', 'biznes'],
+    avoid: ['cheap', 'instant', 'discount-spam', 'roast-snob jargon', 'single-origin flex'],
+    ctas: ['Porosit tani →', 'WhatsApp', 'Provo falas', 'Shop'],
     tagGroups: [
-      { n: 'Core', tags: '#kafe #specialtycoffee #ventocaffe' },
-      { n: 'Ritual', tags: '#morningritual #coffeelovers #shqipëri' },
+      { n: 'Core', tags: '#kafe #cialde #ventocaffe #espresso' },
+      { n: 'Business', tags: '#hotel #office #salon #shqipëri' },
     ],
-    prompts: ['Weekly roast drop announcement', 'Subscriber story format', 'Brew guide — 3 steps'],
+    prompts: [
+      'Free machine explainer',
+      'Vertical-specific (hotel / salon / office)',
+      'Package comparison (1 vs 4 vs 10 boxes)',
+      'WhatsApp reorder reminder',
+    ],
     pillars: [
-      { n: 'Ritual & lifestyle', pct: 40 },
-      { n: 'Coffee education', pct: 30 },
-      { n: 'Origin stories', pct: 20 },
-      { n: 'Offers & drops', pct: 10 },
+      { n: 'Free machine offer', pct: 35 },
+      { n: 'Business verticals', pct: 30 },
+      { n: 'How it works / reorder', pct: 20 },
+      { n: 'Social proof', pct: 15 },
     ],
     offers: [
-      { n: 'July Roast Drop — Yirgacheffe', d: 'Monthly subscription · €18/bag', s: 'Live' },
-      { n: 'Starter kit: V60 + first bag', d: 'One-time · €39', s: 'Live' },
-      { n: 'Gift subscription — 3 months', d: 'Prepaid · €52', s: 'Draft' },
+      { n: 'Classic Cialde Box', d: '150 cialde + kit · 6,000 Lekë', s: 'Live' },
+      { n: 'Decaffeinato Cialde Box', d: '150 cialde + kit · 6,500 Lekë', s: 'Live' },
+      { n: 'Free Didiesse machine', d: 'With ≥1 box/month subscription · else 15,500 Lekë', s: 'Live' },
+      { n: 'Business packages', d: '1–10+ boxes/month · from 5,500 Lekë/box · free machine', s: 'Live' },
     ],
     accounts: [
       { pl: 'ig', h: '@ventocaffe', f: '12.4k' },
@@ -47,8 +58,9 @@ const BRAND_SETTINGS: Record<BizId, SeedBrandSettings> = {
       { pl: 'yt', h: 'Vento Caffè', f: '940' },
     ],
     examples: [
-      'E shtunë, ora 7:40. Filxhani i parë nga pjekja e së enjtes.\n\nYirgacheffe këtë javë — luleshtrydhe, bergamot, dhe ajo ëmbëlsia që s\'ka nevojë për sheqer.\n\nRituali yt i mëngjesit meriton kafe të pjekur këtë javë, jo këtë vit.\n\nAbonohu → linku në bio ☕',
-      'Kafeja jote ka një datë. Jo "best before 2027" — por "u poq të enjten".\n\n48 orë nga pjekja në derën tënde. Kaq.\n\nProvo pjekjen e korrikut →',
+      'Makina espresso FALAS. Cialde çdo muaj. Kaq.\n\n150 cialde premium + kit, dorëzim në derë, dhe Didiesse Made in Italy — falas kur porosit të paktën 1 kuti në muaj.\n\nIdeal për hotel, salon, zyrë ose shtëpi.\n\nPorosit tani → ventocaffe.com ose WhatsApp ☕',
+      'Hotelët, salonet, zyrat — espresso premium pa barista, pa blerje makine.\n\nPaketat biznes nga 1 deri në 10+ kuti/muaj. Çdo paketë përfshin makinën Didiesse falas.\n\nProvo falas → rezervoni sample në ventocaffe.com',
+      'Si funksionon Vento:\n1. Zgjidh Classic ose Decaf (150 cialde + kit)\n2. Merr makinën Didiesse FALAS me abonim mujor\n3. Shijo dhe riporosit me WhatsApp në 30 sekonda\n\nPorosit tani →',
     ],
   },
   limited: {

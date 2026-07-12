@@ -2,11 +2,11 @@ import type { SeedMedia } from './types';
 
 // MEDIA
 export const MEDIA: SeedMedia[] = [
-  { id: 'm1', biz: 'vento', kind: 'Video', title: 'Roast day b-roll', tag: 'b-roll' },
-  { id: 'm2', biz: 'vento', kind: 'Product', title: 'Yirgacheffe bag — front', tag: 'packshot' },
-  { id: 'm3', biz: 'vento', kind: 'Logo', title: 'Vento wordmark — dark', tag: 'brand' },
-  { id: 'm4', biz: 'vento', kind: 'Image', title: 'Morning pour, window light', tag: 'lifestyle' },
-  { id: 'm16', biz: 'vento', kind: 'AI', title: 'Latte art close-up (gen)', tag: 'ai' },
+  { id: 'm1', biz: 'vento', kind: 'Video', title: 'Hotel lobby espresso — b-roll', tag: 'b-roll' },
+  { id: 'm2', biz: 'vento', kind: 'Product', title: 'Classic Cialde Box — front', tag: 'packshot' },
+  { id: 'm3', biz: 'vento', kind: 'Logo', title: 'Vento Caffè wordmark', tag: 'brand', url: 'https://www.ventocaffe.com/images/logo.png' },
+  { id: 'm4', biz: 'vento', kind: 'Image', title: 'Didiesse machine + cialde box', tag: 'lifestyle' },
+  { id: 'm16', biz: 'vento', kind: 'AI', title: 'Espresso pour close-up (gen)', tag: 'ai' },
   { id: 'm5', biz: 'limited', kind: 'Template', title: 'Case study cover — DTC', tag: 'template' },
   { id: 'm6', biz: 'limited', kind: 'Logo', title: 'LimitedLabs mark — mono', tag: 'brand' },
   { id: 'm7', biz: 'limited', kind: 'Image', title: 'Team at the whiteboard', tag: 'culture' },

@@ -43,7 +43,7 @@ export const PLATFORMS: SeedPlatform[] = [
 
 // THUMB
 export const THUMBS: SeedThumbs = {
-  vento: ['#e2d5c3', '#ecdfce'],
+  vento: ['#1a1a1a', '#fafafa'],
   limited: ['#d8dee4', '#e4e9ed'],
   amvisa: ['#e5d9d3', '#efe4de'],
   personal: ['#dbe3e1', '#e7edeb'],

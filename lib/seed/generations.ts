@@ -3,16 +3,16 @@ import type { BizId, SeedGeneration } from './types';
 // GEN
 export const GENERATIONS: Record<BizId, SeedGeneration> = {
   vento: {
-    hook: "POV: ora është 6:47 dhe bota s'ka zë ende.",
-    cap: "POV: ora është 6:47 dhe bota s'ka zë ende.\n\nKafeja e parë nuk është thjesht kafeinë — është i vetmi moment i ditës që është vetëm yti.\n\nÇdo pako Vento piqet brenda 48 orëve para se të niset. Sepse rituali yt i mëngjesit meriton më shumë se kafe rafti supermarketi.\n\nPjekja e korrikut: Yirgacheffe — nota bergamoti dhe mjaltë.",
-    short: "Ora 6:47. Bota s'ka zë.\n\nKafeja e parë — i vetmi moment që është vetëm yti. Pjekur brenda 48 orëve, në derën tënde.\n\nPjekja e korrikut sapo doli.",
-    bold: "Kafeja e supermarketit është pjekur para 8 muajsh. E jotja meriton 48 orë.\n\nYirgacheffe i korrikut: bergamot, mjaltë, zero kompromis. Rituali yt i mëngjesit sapo u përmirësua.",
-    long: "POV: ora është 6:47 dhe bota s'ka zë ende.\n\nKafeja e parë nuk është thjesht kafeinë — është i vetmi moment i ditës që është vetëm yti.\n\nÇdo pako Vento piqet brenda 48 orëve para se të niset. Sepse rituali yt i mëngjesit meriton më shumë se kafe rafti supermarketi.\n\nPjekja e korrikut: Yirgacheffe — nota bergamoti dhe mjaltë.\n\nP.S. Abonentët e rinj marrin guidën tonë të brewing-ut falas — V60, moka dhe espresso, hap pas hapi.",
-    alt: "POV: it's 6:47 and the world is still quiet.\n\nYour first coffee isn't caffeine — it's the only moment of the day that's entirely yours.\n\nEvery Vento bag is roasted within 48 hours of shipping. Your morning ritual deserves better than shelf coffee.\n\nJuly roast: Yirgacheffe — bergamot and honey notes.",
-    v2: "Nuk të duhet më shumë kohë në mëngjes. Të duhet një ritual më i mirë.\n\n5 minuta, një V60 dhe pjekja e korrikut nga Yirgacheffe. Kaq.\n\nAbonohu dhe mos mendo më kurrë për kafenë e mbaruar.",
-    v3: "48 orë nga pjekja te dera jote.\n\nKjo është e gjithë filozofia jonë, në një fjali.\n\nYirgacheffe — korriku. Bergamot. Mjaltë.",
-    tags: ['#kafe', '#specialtycoffee', '#morningritual', '#ventocaffe', '#coffeelovers', '#shqipëri'],
-    cta: 'Abonohu → ventocaffe.com',
+    hook: 'Makina espresso FALAS. Cialde çdo muaj. Kaq.',
+    cap: 'Makina espresso FALAS. Cialde çdo muaj. Kaq.\n\n150 cialde premium + kit, dorëzim në derë, dhe Didiesse Made in Italy — falas kur porosit të paktën 1 kuti në muaj.\n\nIdeal për hotel, salon, zyrë ose shtëpi.\n\nPorosit tani → ventocaffe.com ose WhatsApp ☕',
+    short: '150 cialde + makinë Didiesse FALAS.\n\nDorëzim mujor në Shqipëri. Pa kontratë afatgjatë.\n\nPorosit tani → ventocaffe.com',
+    bold: 'Hotelët, salonet, zyrat — espresso premium pa barista, pa blerje makine.\n\nPaketat biznes nga 1 deri në 10+ kuti/muaj. Çdo paketë përfshin makinën Didiesse falas.',
+    long: 'Makina espresso FALAS. Cialde çdo muaj. Kaq.\n\n150 cialde premium + kit, dorëzim në derë, dhe Didiesse Made in Italy — falas kur porosit të paktën 1 kuti në muaj.\n\nSi funksionon:\n1. Zgjidh Classic ose Decaf\n2. Merr makinën falas me abonim\n3. Riporosit me WhatsApp në 30 sekonda\n\nProvo falas → rezervoni sample në ventocaffe.com',
+    alt: 'Free espresso machine. Premium Italian cialde every month.\n\n150 pods + kit, doorstep delivery across Albania, and a Didiesse Made in Italy machine — free with ≥1 box/month.\n\nBuilt for hotels, salons, offices, and homes.',
+    v2: 'Sa cialde pi zyrja jote në muaj?\n\n1 kuti = 150 espresso. Nga 5,500 Lekë. Makina falas.\n\nWhatsApp → porosit sot.',
+    v3: '3 hapa:\n1. Zgjidh cialdet\n2. Merr makinën falas\n3. Shijo & riporosit\n\nKaq. → ventocaffe.com',
+    tags: ['#kafe', '#cialde', '#espresso', '#ventocaffe', '#hotel', '#shqipëri'],
+    cta: 'Porosit tani → ventocaffe.com',
   },
   limited: {
     hook: 'Most agencies sell hours. We ship outcomes.',
