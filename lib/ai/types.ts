@@ -29,6 +29,11 @@ export interface GenerateResponse {
   cta: string;
 }
 
+/** Truthful error returned when an AI route cannot produce a model result. */
+export interface AiErrorResponse {
+  error: 'unavailable' | 'failed';
+}
+
 export type TransformKind =
   | 'rewrite'
   | 'shorten'

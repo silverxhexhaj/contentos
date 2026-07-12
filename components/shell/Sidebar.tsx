@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { useAppStore, BUSINESSES } from '@/lib/store/appStore';
+import { useEffect, useMemo, useState } from 'react';
+import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
 import { createBrowserClient } from '@/lib/db/supabase';
 import { NAV_ITEMS } from './navItems';
@@ -31,13 +31,29 @@ function Avatar({ short, color, size = 26 }: { short: string; color: string; siz
   );
 }
 
+function initialsFromEmail(email: string | undefined): string {
+  if (!email) return '?';
+  const local = email.split('@')[0] ?? email;
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return local.slice(0, 2).toUpperCase();
+}
+
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { workspace, scope, setWorkspace, setScope } = useAppStore();
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const setActiveBusiness = useAppStore((s) => s.setActiveBusiness);
   const bizMap = useBusinessStore((s) => s.businesses);
   const [open, setOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    void createBrowserClient()
+      .auth.getUser()
+      .then(({ data }) => setUserEmail(data.user?.email ?? null));
+  }, []);
 
   async function handleSignOut() {
     await createBrowserClient().auth.signOut();
@@ -45,18 +61,15 @@ export default function Sidebar() {
     router.refresh();
   }
 
-  // DB-backed workspace list (includes user-created businesses); falls back
-  // to the static seed list until hydration completes.
   const workspaces = useMemo(() => {
-    const ids = orderedBusinessIds(bizMap);
-    if (!ids.length) return BUSINESSES;
-    return ids.map((id) => {
+    return orderedBusinessIds(bizMap).map((id) => {
       const b = bizMap[id];
       return { id, name: b.name, short: b.short, color: b.color, caption: b.caption || b.industry };
     });
   }, [bizMap]);
 
-  const current = workspaces.find((b) => b.id === workspace) ?? workspaces[0];
+  const current = workspaces.find((b) => b.id === activeBusinessId) ?? workspaces[0];
+  const accountCount = workspaces.reduce((sum, w) => sum + (bizMap[w.id]?.accounts?.length ?? 0), 0);
 
   return (
     <aside
@@ -74,7 +87,6 @@ export default function Sidebar() {
       }}
     >
       <NewBusinessModal open={addOpen} onOpenChange={setAddOpen} />
-      {/* Workspace switcher */}
       <div style={{ padding: '14px 12px 8px', position: 'relative' }}>
         <button
           onClick={() => setOpen((v) => !v)}
@@ -91,7 +103,9 @@ export default function Sidebar() {
             textAlign: 'left',
           }}
         >
-          {scope === 'all' ? (
+          {current ? (
+            <Avatar short={current.short} color={current.color} />
+          ) : (
             <div
               style={{
                 width: 26,
@@ -106,10 +120,8 @@ export default function Sidebar() {
                 flexShrink: 0,
               }}
             >
-              ✦
+              +
             </div>
-          ) : (
-            <Avatar short={current.short} color={current.color} />
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
@@ -122,7 +134,7 @@ export default function Sidebar() {
                 textOverflow: 'ellipsis',
               }}
             >
-              {scope === 'all' ? 'All businesses' : current.name}
+              {current?.name ?? 'Add a business'}
             </div>
             <div
               style={{
@@ -133,7 +145,7 @@ export default function Sidebar() {
                 textOverflow: 'ellipsis',
               }}
             >
-              {scope === 'all' ? 'Combined view' : current.caption}
+              {current?.caption ?? 'Get started'}
             </div>
           </div>
           <svg width="10" height="10" viewBox="0 0 10 10" style={{ flexShrink: 0 }}>
@@ -143,10 +155,7 @@ export default function Sidebar() {
 
         {open && (
           <>
-            <div
-              onClick={() => setOpen(false)}
-              style={{ position: 'fixed', inset: 0, zIndex: 20 }}
-            />
+            <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 20 }} />
             <div
               style={{
                 position: 'absolute',
@@ -167,7 +176,7 @@ export default function Sidebar() {
                 <button
                   key={b.id}
                   onClick={() => {
-                    setWorkspace(b.id);
+                    setActiveBusiness(b.id);
                     setOpen(false);
                   }}
                   style={{
@@ -178,7 +187,7 @@ export default function Sidebar() {
                     padding: '7px 8px',
                     borderRadius: 9,
                     border: 'none',
-                    background: workspace === b.id && scope === 'current' ? 'rgba(11,126,133,.10)' : 'transparent',
+                    background: activeBusinessId === b.id ? 'rgba(11,126,133,.10)' : 'transparent',
                     cursor: 'pointer',
                     textAlign: 'left',
                   }}
@@ -190,43 +199,6 @@ export default function Sidebar() {
                   </div>
                 </button>
               ))}
-              <button
-                onClick={() => {
-                  setScope('all');
-                  setOpen(false);
-                }}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 9,
-                  padding: '7px 8px',
-                  borderRadius: 9,
-                  border: 'none',
-                  background: scope === 'all' ? 'rgba(11,126,133,.10)' : 'transparent',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  marginTop: 2,
-                }}
-              >
-                <div
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 7,
-                    background: 'rgba(11,126,133,.12)',
-                    color: 'var(--accent)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 11,
-                    flexShrink: 0,
-                  }}
-                >
-                  ✦
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--accent)' }}>All businesses</div>
-              </button>
               <button
                 onClick={() => {
                   setOpen(false);
@@ -255,7 +227,6 @@ export default function Sidebar() {
         )}
       </div>
 
-      {/* Nav */}
       <nav style={{ flex: 1, overflowY: 'auto', padding: '8px 10px' }}>
         {NAV_ITEMS.map((item) => {
           const active = pathname?.startsWith(item.href);
@@ -277,53 +248,36 @@ export default function Sidebar() {
                 textDecoration: 'none',
                 transition: 'background 0.15s ease',
               }}
-              onMouseEnter={(e) => {
-                if (!active) e.currentTarget.style.background = '#e7eded';
-              }}
-              onMouseLeave={(e) => {
-                if (!active) e.currentTarget.style.background = 'transparent';
-              }}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" style={{ flexShrink: 0 }}>
                 <path d={item.d} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <span style={{ flex: 1 }}>{item.label}</span>
-              {item.id === 'content' && (
-                <span
-                  style={{
-                    fontFamily: 'var(--font-geist-mono)',
-                    fontSize: 9,
-                    color: 'var(--ink-muted)',
-                    minWidth: 14,
-                    textAlign: 'center',
-                  }}
-                />
-              )}
             </Link>
           );
         })}
       </nav>
 
-      {/* Footer */}
       <div style={{ borderTop: '1px solid var(--border)', padding: '10px 12px 12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 2px', marginBottom: 4 }}>
           <div style={{ display: 'flex' }}>
-            {['#0b7e85', '#7c5c3e', '#3f4a54', '#b45309'].map((c, i) => (
+            {workspaces.slice(0, 4).map((w, i) => (
               <div
-                key={c}
+                key={w.id}
                 style={{
                   width: 16,
                   height: 16,
                   borderRadius: 4,
-                  background: c,
+                  background: w.color,
                   border: '1.5px solid var(--surface)',
                   marginLeft: i === 0 ? 0 : -5,
                 }}
               />
             ))}
           </div>
-          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', flex: 1 }}>14 accounts</span>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--success)', animation: 'pulseDot 2s ease-in-out infinite' }} />
+          <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', flex: 1 }}>
+            {accountCount} {accountCount === 1 ? 'account' : 'accounts'}
+          </span>
         </div>
         <Link
           href="/settings"
@@ -356,10 +310,20 @@ export default function Sidebar() {
             borderRadius: 8,
           }}
         >
-          <Avatar short="SX" color="#3f4a54" size={24} />
+          <Avatar short={initialsFromEmail(userEmail ?? undefined)} color="#3f4a54" size={24} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink)' }}>Silver Xhexhaj</div>
-            <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>Pro plan</div>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: 'var(--ink)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {userEmail ?? 'Signed in'}
+            </div>
           </div>
           <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Sign out</span>
         </button>

@@ -1,42 +1,42 @@
 'use client';
 
-import { useAppStore } from '@/lib/store/appStore';
+import { useMemo } from 'react';
 import { useUiStore } from '@/lib/store/uiStore';
-import { usePostsStore } from '@/lib/store/postsStore';
+import { useScopedPosts } from '@/lib/store/tenancy';
 import { SEED } from '@/lib/seed';
-import type { BizId } from '@/lib/seed/types';
+import { addDays, dateFromKey, dateKeyFromDate, startOfWeekMonday } from '@/lib/posts/dates';
 
 export default function SideCard() {
-  const scope = useAppStore((s) => s.scope);
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
   const openDrawer = useUiStore((s) => s.openDrawer);
-  const posts = usePostsStore((s) => s.posts);
+  const posts = useScopedPosts();
 
-  const isAll = scope === 'all';
+  const weekStart = startOfWeekMonday(new Date());
+  const weekEnd = dateKeyFromDate(addDays(weekStart, 6));
+  const weekStartKey = dateKeyFromDate(weekStart);
 
-  const rows = isAll
-    ? Object.values(SEED.businesses).map((b) => ({
-        key: b.id,
-        color: b.color,
-        short: b.short,
-        label: b.name,
-        right: `${posts.filter((p) => p.biz === b.id && p.day >= 6 && p.day <= 12).length} this wk`,
-        onClick: () => setWorkspace(b.id),
-      }))
-    : posts
-        .filter((p) => p.status === 'draft' || p.status === 'failed')
-        .slice(0, 3)
+  const attention = useMemo(
+    () =>
+      posts
+        .filter((p) => p.status === 'draft' || p.status === 'failed' || p.status === 'approval')
+        .slice(0, 5)
         .map((p) => {
           const status = SEED.statuses.find((st) => st.id === p.status);
           return {
             key: p.id,
             color: status?.color ?? '#647070',
             short: '!',
-            label: p.title,
+            label: p.title || 'Untitled',
             right: status?.label ?? p.status,
             onClick: () => openDrawer(p.id),
           };
-        });
+        }),
+    [posts, openDrawer]
+  );
+
+  const thisWeekCount = posts.filter((p) => {
+    const key = dateKeyFromDate(dateFromKey(p.day));
+    return key >= weekStartKey && key <= weekEnd;
+  }).length;
 
   return (
     <div
@@ -48,22 +48,32 @@ export default function SideCard() {
         padding: '14px 18px',
       }}
     >
-      <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-        {isAll ? 'Across businesses' : 'Needs attention'}
-      </span>
-      {rows.length === 0 ? (
+      <div className="flex items-baseline justify-between">
+        <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>Needs attention</span>
+        <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{thisWeekCount} this week</span>
+      </div>
+      {attention.length === 0 ? (
         <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Nothing needs attention right now.</div>
       ) : (
-        rows.map((r) => (
-          <div
+        attention.map((r) => (
+          <button
             key={r.key}
+            type="button"
             onClick={r.onClick}
-            className="flex items-center gap-2 cursor-pointer"
+            className="flex items-center gap-2 cursor-pointer bg-transparent border-none text-left w-full"
             style={{ fontSize: 12, padding: '2px 0' }}
           >
             <div
               className="flex-none flex items-center justify-center"
-              style={{ width: 18, height: 18, borderRadius: 6, background: r.color, color: '#f3f6f6', fontSize: 8, fontWeight: 600 }}
+              style={{
+                width: 18,
+                height: 18,
+                borderRadius: 6,
+                background: r.color,
+                color: '#f3f6f6',
+                fontSize: 8,
+                fontWeight: 600,
+              }}
             >
               {r.short}
             </div>
@@ -76,7 +86,7 @@ export default function SideCard() {
             <span className="flex-none" style={{ color: 'var(--ink-muted)', fontSize: 11 }}>
               {r.right}
             </span>
-          </div>
+          </button>
         ))
       )}
     </div>

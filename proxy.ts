@@ -5,18 +5,36 @@ import { NextResponse, type NextRequest } from "next/server";
  * Next.js 16 renamed `middleware.ts` to `proxy.ts` (same runtime semantics,
  * see AGENTS.md). This refreshes the Supabase session cookie on every
  * request and gate-keeps unauthenticated access to the app.
+ *
+ * Fail closed in production when Supabase env is missing — never expose the
+ * application shell without auth configuration.
  */
 export async function proxy(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const { pathname } = request.nextUrl;
+  const isAuthRoute = pathname.startsWith("/auth");
+  const isLoginRoute = pathname === "/login";
+  const isPublicReview =
+    pathname.startsWith("/review") || pathname.startsWith("/api/review");
+  const isConfigErrorRoute = pathname === "/config-error";
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const isProd = process.env.NODE_ENV === "production";
 
   if (!supabaseUrl || !anonKey) {
-    // Env not configured yet — let requests through unauthenticated rather
-    // than hard-failing every route.
-    return response;
+    if (isProd) {
+      if (isConfigErrorRoute) {
+        return NextResponse.next({ request });
+      }
+      const url = request.nextUrl.clone();
+      url.pathname = "/config-error";
+      return NextResponse.redirect(url);
+    }
+    // Local/dev without env: allow through so scaffolding still works.
+    return NextResponse.next({ request });
   }
+
+  let response = NextResponse.next({ request });
 
   const supabase = createServerClient(supabaseUrl, anonKey, {
     cookies: {
@@ -39,14 +57,7 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
-  const isAuthRoute = pathname.startsWith("/auth");
-  const isLoginRoute = pathname === "/login";
-  // Public client-approval surface — no ContentOS login required.
-  const isPublicReview =
-    pathname.startsWith("/review") || pathname.startsWith("/api/review");
-
-  if (!user && !isLoginRoute && !isAuthRoute && !isPublicReview) {
+  if (!user && !isLoginRoute && !isAuthRoute && !isPublicReview && !isConfigErrorRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);

@@ -22,12 +22,11 @@ export function statusMeta(status: string): SeedStatus | undefined {
 }
 
 /**
- * Resolve a business by id, preferring the live DB-backed store (which holds
- * user-created businesses too) and falling back to SEED. Without this,
- * new-business posts show their raw slug and a gray thumbnail.
+ * Resolve a business from the live catalog. Unknown businesses use neutral
+ * display values rather than fabricated brand data.
  */
 function resolveBusiness(biz: BizId | string): SeedBusiness | undefined {
-  return useBusinessStore.getState().businesses[biz as BizId] ?? SEED.businesses[biz as BizId];
+  return useBusinessStore.getState().businesses[biz as BizId];
 }
 
 function thumbPair(biz: BizId | string): [string, string] {

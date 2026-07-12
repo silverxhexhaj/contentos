@@ -1,15 +1,12 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { SEED } from '@/lib/seed';
 import { useAppStore } from '@/lib/store/appStore';
 import { usePostsStore } from '@/lib/store/postsStore';
-import { useBusinessStore } from '@/lib/store/businessStore';
+import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
+import { useActiveBusinessId } from '@/lib/store/tenancy';
 import { decoratePost } from '@/lib/posts/decorate';
-import { Card, Eyebrow, SegmentedTabs } from '@/components/ui';
-import { ReachChart } from '@/components/analytics/ReachChart';
-import { PlatformBars } from '@/components/analytics/PlatformBars';
-import { Heatmap } from '@/components/analytics/Heatmap';
+import { Card, Eyebrow, SegmentedTabs, Chip } from '@/components/ui';
 import { TopPosts } from '@/components/analytics/TopPosts';
 import { ByBusinessTable } from '@/components/analytics/ByBusinessTable';
 
@@ -21,47 +18,52 @@ const RANGE_OPTIONS = [
 
 const RANGE_LABEL: Record<string, string> = { '7d': '7d', '28d': '28d', '90d': '90d' };
 
-const BEST_SLOT: Record<string, string> = {
-  amvisa: 'Sun 20:00',
-};
-const DEFAULT_BEST_SLOT = 'Thu 12:00';
-
-const KPI_LABELS = [
-  { key: 'fol', deltaKey: 'folD', label: 'Followers' },
-  { key: 'er', deltaKey: 'erD', label: 'Engagement rate' },
-  { key: 'reach', deltaKey: 'reachD', label: 'Reach' },
-  { key: 'clicks', deltaKey: 'clicksD', label: 'Link clicks' },
-] as const;
-
 export default function AnalyticsPage() {
-  const workspaceBiz = useAppStore((s) => s.workspace);
-  const appScope = useAppStore((s) => s.scope);
+  const activeBusinessId = useActiveBusinessId();
   const posts = usePostsStore((s) => s.posts);
-  const wsBiz = useBusinessStore((s) => s.businesses[workspaceBiz]);
+  const businesses = useBusinessStore((s) => s.businesses);
+  const setActiveBusiness = useAppStore((s) => s.setActiveBusiness);
   const [range, setRange] = useState<'7d' | '28d' | '90d'>('28d');
+  /** Explicit aggregate mode — only Analytics may opt into all-business view. */
+  const [aggregate, setAggregate] = useState(false);
 
-  const workspace = appScope === 'all' ? 'all' : workspaceBiz;
+  const scopeId = aggregate ? 'all' : activeBusinessId;
+  const scopeLabel = aggregate
+    ? 'All businesses'
+    : (scopeId && businesses[scopeId]?.name) || 'Select a business';
 
-  const scopeLabel =
-    workspace === 'all'
-      ? 'All businesses'
-      : wsBiz?.name ?? SEED.businesses[workspace as keyof typeof SEED.businesses]?.name ?? workspace;
-
-  const kpis =
-    SEED.analytics.kpis[workspace as keyof typeof SEED.analytics.kpis] ?? SEED.analytics.kpis.all;
-
-  const topPosts = useMemo(() => {
-    const scoped = posts.filter(
-      (p) => p.status === 'published' && p.er && (workspace === 'all' || p.biz === workspace)
+  const scopedPublished = useMemo(() => {
+    return posts.filter(
+      (p) =>
+        p.status === 'published' &&
+        (aggregate || !scopeId || p.biz === scopeId)
     );
-    return scoped
-      .slice()
-      .sort((a, b) => parseFloat(b.er) - parseFloat(a.er))
-      .slice(0, 3)
-      .map(decoratePost);
-  }, [posts, workspace]);
+  }, [posts, aggregate, scopeId]);
 
-  const bestSlot = workspace !== 'all' ? BEST_SLOT[workspace] ?? DEFAULT_BEST_SLOT : DEFAULT_BEST_SLOT;
+  const topPosts = useMemo(
+    () =>
+      scopedPublished
+        .filter((p) => p.er)
+        .slice()
+        .sort((a, b) => parseFloat(b.er) - parseFloat(a.er))
+        .slice(0, 5)
+        .map(decoratePost),
+    [scopedPublished]
+  );
+
+  const publishedCount = scopedPublished.length;
+  const withReach = scopedPublished.filter((p) => p.reach).length;
+  const avgEr =
+    scopedPublished.filter((p) => p.er).length > 0
+      ? (
+          scopedPublished
+            .filter((p) => p.er)
+            .reduce((sum, p) => sum + parseFloat(p.er), 0) /
+          scopedPublished.filter((p) => p.er).length
+        ).toFixed(1) + '%'
+      : '—';
+
+  const bizIds = orderedBusinessIds(businesses);
 
   return (
     <div
@@ -74,12 +76,18 @@ export default function AnalyticsPage() {
         gap: 14,
       }}
     >
-      <div className="flex items-center" style={{ gap: 12 }}>
+      <div className="flex items-center" style={{ gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em' }}>Analytics</span>
         <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
           {scopeLabel} · last {RANGE_LABEL[range]}
         </span>
-        <div style={{ marginLeft: 'auto' }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Chip active={!aggregate} onClick={() => setAggregate(false)}>
+            Active business
+          </Chip>
+          <Chip active={aggregate} onClick={() => setAggregate(true)}>
+            All businesses
+          </Chip>
           <SegmentedTabs
             options={RANGE_OPTIONS}
             value={range}
@@ -88,44 +96,71 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'repeat(4,1fr)', gap: 12 }}>
-        {KPI_LABELS.map(({ key, deltaKey, label }) => (
-          <Card key={key}>
-            <Eyebrow>{label}</Eyebrow>
-            <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
-              {kpis[key]}
-            </div>
-            <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--success)', marginTop: 3 }}>
-              {kpis[deltaKey]} vs previous
-            </div>
-          </Card>
-        ))}
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
+        <Card>
+          <Eyebrow>Published posts</Eyebrow>
+          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
+            {publishedCount}
+          </div>
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+            In this scope
+          </div>
+        </Card>
+        <Card>
+          <Eyebrow>Avg engagement rate</Eyebrow>
+          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
+            {avgEr}
+          </div>
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+            From posts with recorded ER
+          </div>
+        </Card>
+        <Card>
+          <Eyebrow>With reach data</Eyebrow>
+          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
+            {withReach}
+          </div>
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+            Platform metrics appear once publishing is connected
+          </div>
+        </Card>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0,1.5fr) minmax(0,1fr)', gap: 14 }}>
-        <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
-          <ReachChart series={SEED.analytics.series} />
+      {publishedCount === 0 ? (
+        <Card style={{ borderRadius: 18, padding: '28px 18px', textAlign: 'center' }}>
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+            No published posts with metrics yet. Publish content or connect accounts to see
+            analytics.
+          </div>
         </Card>
-        <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
-          <PlatformBars plats={SEED.analytics.plats} rangeLabel={RANGE_LABEL[range]} />
-        </Card>
-      </div>
-
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.5fr)', gap: 14 }}>
-        <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
-          <Heatmap heat={SEED.analytics.heat} bestSlot={bestSlot} />
-        </Card>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      ) : (
+        <div className="grid" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 14 }}>
           <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
             <TopPosts posts={topPosts} />
           </Card>
-          {workspace === 'all' && (
+          {aggregate ? (
             <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
-              <ByBusinessTable />
+              <ByBusinessTable
+                businessIds={bizIds}
+                posts={posts}
+                onSelectBusiness={(id) => {
+                  setActiveBusiness(id);
+                  setAggregate(false);
+                }}
+              />
+            </Card>
+          ) : (
+            <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
+              <Eyebrow>Note</Eyebrow>
+              <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 8, lineHeight: 1.5 }}>
+                Live reach charts and platform heatmaps will appear here once publishing
+                integrations report metrics. Until then, engagement is derived from posts you
+                marked as published.
+              </p>
             </Card>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

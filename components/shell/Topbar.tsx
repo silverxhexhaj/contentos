@@ -1,16 +1,32 @@
 'use client';
 
-import { useAppStore, BUSINESSES } from '@/lib/store/appStore';
+import { useEffect, useState } from 'react';
+import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { useUiStore } from '@/lib/store/uiStore';
+import { createBrowserClient } from '@/lib/db/supabase';
+
+function initialsFromEmail(email: string | undefined): string {
+  if (!email) return '?';
+  const local = email.split('@')[0] ?? email;
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return local.slice(0, 2).toUpperCase();
+}
 
 export default function Topbar() {
-  const { workspace, scope, setScope, theme, toggleTheme } = useAppStore();
+  const { activeBusinessId, theme, toggleTheme } = useAppStore();
   const openPalette = useUiStore((s) => s.openPalette);
-  const currentBiz = useBusinessStore((s) => s.businesses[workspace]);
-  const current = currentBiz
-    ? { id: currentBiz.id, name: currentBiz.name, short: currentBiz.short, color: currentBiz.color }
-    : (BUSINESSES.find((b) => b.id === workspace) ?? BUSINESSES[0]);
+  const currentBiz = useBusinessStore((s) =>
+    activeBusinessId ? s.businesses[activeBusinessId] : undefined
+  );
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    void createBrowserClient()
+      .auth.getUser()
+      .then(({ data }) => setUserEmail(data.user?.email ?? null));
+  }, []);
 
   return (
     <header
@@ -28,7 +44,6 @@ export default function Topbar() {
         borderBottom: '1px solid var(--border)',
       }}
     >
-      {/* Search */}
       <button
         onClick={openPalette}
         style={{
@@ -65,53 +80,35 @@ export default function Topbar() {
         </span>
       </button>
 
-      {/* Right controls */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {/* Scope toggle */}
-        <div
-          style={{
-            display: 'flex',
-            padding: 2,
-            borderRadius: 'var(--radius-pill)',
-            border: '1px solid var(--border)',
-            background: 'var(--surface)',
-          }}
-        >
-          <button
-            onClick={() => setScope('current')}
+        {currentBiz ? (
+          <div
             style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
               padding: '5px 12px',
               borderRadius: 'var(--radius-pill)',
-              border: 'none',
-              cursor: 'pointer',
+              border: '1px solid var(--border)',
+              background: 'var(--surface)',
               fontSize: 11.5,
               fontWeight: 500,
-              background: scope === 'current' ? 'var(--accent)' : 'transparent',
-              color: scope === 'current' ? '#fff' : 'var(--ink-secondary)',
-              transition: 'all 0.15s ease',
+              color: 'var(--ink-secondary)',
             }}
           >
-            {current.name}
-          </button>
-          <button
-            onClick={() => setScope('all')}
-            style={{
-              padding: '5px 12px',
-              borderRadius: 'var(--radius-pill)',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: 11.5,
-              fontWeight: 500,
-              background: scope === 'all' ? 'var(--accent)' : 'transparent',
-              color: scope === 'all' ? '#fff' : 'var(--ink-secondary)',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            All businesses
-          </button>
-        </div>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: currentBiz.color,
+                flexShrink: 0,
+              }}
+            />
+            {currentBiz.name}
+          </div>
+        ) : null}
 
-        {/* Theme toggle */}
         <button
           onClick={toggleTheme}
           aria-label="Toggle theme"
@@ -151,47 +148,8 @@ export default function Topbar() {
           )}
         </button>
 
-        {/* Notifications */}
-        <button
-          aria-label="Notifications"
-          style={{
-            width: 30,
-            height: 30,
-            borderRadius: 9,
-            border: '1px solid var(--border)',
-            background: 'var(--surface)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            color: 'var(--ink-secondary)',
-            position: 'relative',
-          }}
-        >
-          <svg width="15" height="15" viewBox="0 0 15 15">
-            <path
-              d="M7.5 2.4 a3 3 0 0 1 3 3 v2.3 l1.1 1.9 H3.4 L4.5 7.7 V5.4 a3 3 0 0 1 3-3 Z M6.2 12 a1.3 1.3 0 0 0 2.6 0"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span
-            style={{
-              position: 'absolute',
-              top: 6,
-              right: 6,
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              background: 'var(--danger)',
-            }}
-          />
-        </button>
-
-        {/* Avatar */}
         <div
+          title={userEmail ?? undefined}
           style={{
             width: 30,
             height: 30,
@@ -205,7 +163,7 @@ export default function Topbar() {
             fontWeight: 600,
           }}
         >
-          SX
+          {initialsFromEmail(userEmail ?? undefined)}
         </div>
       </div>
     </header>

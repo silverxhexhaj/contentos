@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { SEED } from '@/lib/seed';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
+import { useActiveBusinessId } from '@/lib/store/tenancy';
 import { Button, Chip, SearchInput } from '@/components/ui';
 import { WorkflowBanner } from '@/components/skills/WorkflowBanner';
 import { SkillCard } from '@/components/skills/SkillCard';
@@ -23,7 +24,7 @@ const FORMAT_BY_SKILL: Record<string, string> = {
 export default function SkillsPage() {
   const router = useRouter();
   const loadStudio = useStudioStore((s) => s.loadStudio);
-  const workspace = useAppStore((s) => s.workspace);
+  const activeBusinessId = useActiveBusinessId();
   const showToast = useAppStore((s) => s.showToast);
 
   const [skillCat, setSkillCat] = useState('All');
@@ -55,11 +56,15 @@ export default function SkillsPage() {
   };
 
   const handleRunWorkflow = () => {
+    if (!activeBusinessId) {
+      showToast('Select a business before running a workflow');
+      return;
+    }
     loadStudio({
       skill: 'Workflow · 3 skills',
       format: 'Social post',
       plats: ['ig'],
-      biz: workspace === 'all' ? 'vento' : workspace,
+      biz: activeBusinessId,
       generate: true,
     });
     router.push('/create');

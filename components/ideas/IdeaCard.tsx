@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { SEED } from '@/lib/seed';
 import { useIdeasStore } from '@/lib/store/ideasStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useStudioStore } from '@/lib/store/studioStore';
@@ -53,9 +52,7 @@ export function IdeaCard({ idea }: IdeaCardProps) {
   const showToast = useAppStore((s) => s.showToast);
   const loadStudio = useStudioStore((s) => s.loadStudio);
 
-  // Resolve from the DB-backed store (user-created businesses too), SEED fallback.
-  const biz =
-    useBusinessStore((s) => s.businesses[idea.biz as BizId]) ?? SEED.businesses[idea.biz as BizId];
+  const biz = useBusinessStore((s) => s.businesses[idea.biz as BizId]);
   const scoreStyle = scoreColors(idea.score);
   const glyph = GLYPHS[idea.kind] || GLYPHS.note;
 

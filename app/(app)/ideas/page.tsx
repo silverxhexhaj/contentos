@@ -1,10 +1,10 @@
 'use client';
 
-import { useIdeasStore } from '@/lib/store/ideasStore';
+import { useScopedIdeas } from '@/lib/store/tenancy';
 import { CaptureBar, IdeaCard, WeeklyPlan, PatternInsight } from '@/components/ideas';
 
 export default function IdeasPage() {
-  const ideas = useIdeasStore((s) => s.ideas);
+  const ideas = useScopedIdeas();
 
   return (
     <div

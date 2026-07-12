@@ -184,7 +184,7 @@ export async function POST(req: Request) {
     });
 
     const cost = recordUsage('plan-week', model, response.usage);
-    await recordUserUsage(supabase, cost);
+    await recordUserUsage(supabase, cost, user.id);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'

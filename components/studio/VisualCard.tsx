@@ -3,8 +3,6 @@
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
-import { SEED } from '@/lib/seed';
-import type { BizId } from '@/lib/seed/types';
 import { Card, Eyebrow, cn } from '@/components/ui';
 
 const RATIOS: Array<{ id: string; label: string; pad: string }> = [
@@ -27,7 +25,6 @@ function SparkleIcon({ color = 'var(--accent)' }: { color?: string }) {
 const QUICK_EDITS = ['Crop', 'Remove BG', 'Text overlay', 'Style preset'];
 
 export function VisualCard() {
-  const biz = useStudioStore((s) => s.biz);
   const format = useStudioStore((s) => s.format);
   const imgRatio = useStudioStore((s) => s.imgRatio);
   const imgGen = useStudioStore((s) => s.imgGen);
@@ -42,8 +39,7 @@ export function VisualCard() {
   const activeRatio = RATIOS.find((r) => r.id === imgRatio) ?? RATIOS[1];
   const isCarousel = format === 'Carousel';
 
-  const fallbackCap = SEED.generations[biz as BizId]?.cap ?? '';
-  const source = captionLive || fallbackCap;
+  const source = captionLive;
   const slides = source
     .split(/\n{2,}/)
     .map((p) => p.trim())

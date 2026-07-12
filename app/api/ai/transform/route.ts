@@ -1,35 +1,10 @@
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { SEED } from '@/lib/seed';
-import type { TransformRequest, TransformResponse, TransformKind } from '@/lib/ai/types';
+import type { AiErrorResponse, TransformRequest, TransformResponse, TransformKind } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
-
-function fallbackTransform(caption: string, kind: TransformKind, businessId: string): string {
-  const generations = SEED.generations as Record<string, (typeof SEED.generations)['vento']>;
-  const g = generations[businessId] ?? generations.vento;
-
-  switch (kind) {
-    case 'rewrite':
-      return g.v2;
-    case 'shorten':
-      return g.short;
-    case 'expand':
-      return g.long;
-    case 'bold':
-      return g.bold;
-    case 'translate':
-      return g.alt;
-    case 'improveCta':
-      return `${caption}\n\n${g.cta}`;
-    case 'hashtags':
-      return `${caption}\n\n${g.tags.join(' ')}`;
-    default:
-      return caption;
-  }
-}
 
 function systemInstructionFor(kind: TransformKind, language: string): string {
   const base = 'You are an on-brand caption editor for the ContentOS Create Studio. Operate ONLY on the caption provided by the user — return just the transformed caption text, no commentary, no quotes around it.';
@@ -67,10 +42,7 @@ export async function POST(req: Request) {
     body = (await req.json()) as TransformRequest;
 
     if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
-      const result: TransformResponse = {
-        caption: fallbackTransform(body.caption, body.kind, body.businessId),
-      };
-      return NextResponse.json(result);
+      return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
     }
 
     const client = createClient();
@@ -85,7 +57,7 @@ export async function POST(req: Request) {
     });
 
     const cost = recordUsage('transform', model, response.usage);
-    await recordUserUsage(supabase, cost);
+    await recordUserUsage(supabase, cost, user.id);
 
     const textBlock = response.content.find(
       (block): block is Anthropic.TextBlock => block.type === 'text'
@@ -93,12 +65,11 @@ export async function POST(req: Request) {
 
     const caption = textBlock?.text?.trim();
     if (!caption) {
-      return NextResponse.json({ caption: fallbackTransform(body.caption, body.kind, body.businessId) });
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
 
     return NextResponse.json({ caption } satisfies TransformResponse);
   } catch {
-    const caption = body ? fallbackTransform(body.caption, body.kind, body.businessId) : '';
-    return NextResponse.json({ caption } satisfies TransformResponse);
+    return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
   }
 }

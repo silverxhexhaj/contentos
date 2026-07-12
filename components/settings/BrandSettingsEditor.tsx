@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { useBusinessStore } from '@/lib/store/businessStore';
+import { orderedBusinessIds, useBusinessStore } from '@/lib/store/businessStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useStudioStore } from '@/lib/store/studioStore';
 import type { BizId } from '@/lib/seed/types';
@@ -13,8 +13,6 @@ import {
   draftToPatch,
   countPatchedFields,
 } from '@/lib/ai/brandAutofillClient';
-
-const SEED_ORDER: BizId[] = ['vento', 'limited', 'amvisa', 'personal'];
 
 const SparkleIcon = (
   <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
@@ -36,20 +34,20 @@ export default function BrandSettingsEditor() {
   const businesses = useBusinessStore((s) => s.businesses);
   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
   const showToast = useAppStore((s) => s.showToast);
-  const workspace = useAppStore((s) => s.workspace);
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
 
-  // Seeded businesses first (stable demo order), then user-created ones.
   const bizOrder = React.useMemo<BizId[]>(() => {
-    const ids = Object.keys(businesses);
-    return [
-      ...SEED_ORDER.filter((id) => ids.includes(id)),
-      ...ids.filter((id) => !SEED_ORDER.includes(id as (typeof SEED_ORDER)[number])),
-    ];
+    return orderedBusinessIds(businesses);
   }, [businesses]);
 
   const [setBiz, setSetBiz] = React.useState<BizId>(
-    businesses[workspace] ? workspace : 'vento'
+    activeBusinessId && businesses[activeBusinessId] ? activeBusinessId : bizOrder[0] ?? ''
   );
+  const [lastActiveBusinessId, setLastActiveBusinessId] = React.useState(activeBusinessId);
+  if (activeBusinessId !== lastActiveBusinessId) {
+    setLastActiveBusinessId(activeBusinessId);
+    if (activeBusinessId && businesses[activeBusinessId]) setSetBiz(activeBusinessId);
+  }
   const [suggesting, setSuggesting] = React.useState(false);
 
   const biz = businesses[setBiz];
@@ -95,7 +93,15 @@ export default function BrandSettingsEditor() {
           const b = businesses[id];
           if (!b) return null;
           return (
-            <Chip key={id} active={id === setBiz} leadingSwatch={b.color} onClick={() => setSetBiz(id)}>
+            <Chip
+              key={id}
+              active={id === setBiz}
+              leadingSwatch={b.color}
+              onClick={() => {
+                setSetBiz(id);
+                useAppStore.getState().setActiveBusiness(id);
+              }}
+            >
               {b.name}
             </Chip>
           );
@@ -819,7 +825,7 @@ function DefaultPromptsCard({ bizId }: { bizId: BizId }) {
   const router = useRouter();
   const biz = useBusinessStore((s) => s.businesses[bizId]);
   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
+  const setActiveBusiness = useAppStore((s) => s.setActiveBusiness);
   const loadStudio = useStudioStore((s) => s.loadStudio);
   if (!biz) return null;
 
@@ -827,7 +833,7 @@ function DefaultPromptsCard({ bizId }: { bizId: BizId }) {
     updateBusiness(bizId, { prompts: biz.prompts.map((p, i) => (i === idx ? value : p)) });
 
   const runPrompt = (p: string) => {
-    setWorkspace(bizId);
+    setActiveBusiness(bizId);
     loadStudio({ biz: bizId, prompt: p, generate: true });
     router.push('/create');
   };

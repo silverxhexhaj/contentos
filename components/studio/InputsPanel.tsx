@@ -101,13 +101,12 @@ export function InputsPanel() {
   const setCreativity = useStudioStore((s) => s.setCreativity);
   const generate = useStudioStore((s) => s.generate);
 
-  // DB-backed businesses (includes user-created ones); seed as pre-hydration fallback.
   const bizMap = useBusinessStore((s) => s.businesses);
   const businesses = React.useMemo(() => {
     const ids = orderedBusinessIds(bizMap);
-    return ids.length ? ids.map((id) => bizMap[id]) : Object.values(SEED.businesses);
+    return ids.map((id) => bizMap[id]);
   }, [bizMap]);
-  const currentBiz = bizMap[biz as BizId] ?? SEED.businesses[biz as BizId];
+  const currentBiz = bizMap[biz as BizId];
   const campaignOpts = CAMPAIGN_OPTS[biz] ?? ['None'];
 
   const selectRows: SelectRowDef[] = [

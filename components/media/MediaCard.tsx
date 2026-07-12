@@ -13,9 +13,7 @@ export interface MediaCardProps {
 }
 
 export function MediaCard({ media, fav, onToggleFav, onUse }: MediaCardProps) {
-  // Resolve from the DB-backed store (has user-created businesses) then SEED.
-  const biz =
-    useBusinessStore((s) => s.businesses[media.biz]) ?? SEED.businesses[media.biz];
+  const biz = useBusinessStore((s) => s.businesses[media.biz]);
   const bizColor = biz?.color ?? '#3f4a54';
   const bizShort = biz?.short ?? '';
   const thumbPair = SEED.thumbs[media.biz] ?? [bizColor, bizColor];

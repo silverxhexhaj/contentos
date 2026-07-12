@@ -1,19 +1,14 @@
 'use client';
 
-import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
-import { SEED } from '@/lib/seed';
-import type { BizId } from '@/lib/seed/types';
 import { Card, Eyebrow } from '@/components/ui';
 
 export function HookCard() {
   const hooks = useStudioStore((s) => s.hooks);
   const hookIdx = useStudioStore((s) => s.hookIdx);
-  const biz = useStudioStore((s) => s.biz);
   const regenHook = useStudioStore((s) => s.regenHook);
 
-  const fallback = SEED.generations[biz as BizId]?.hook ?? '';
-  const hookText = hooks.length > 0 ? hooks[hookIdx % 3] : fallback;
+  const hookText = hooks.length > 0 ? hooks[hookIdx % hooks.length] : '';
 
   return (
     <Card

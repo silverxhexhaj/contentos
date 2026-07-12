@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUiStore } from '@/lib/store/uiStore';
 import { usePostsStore } from '@/lib/store/postsStore';
+import { useIdeasStore } from '@/lib/store/ideasStore';
+import { useMediaStore } from '@/lib/store/mediaStore';
 import { SEED } from '@/lib/seed';
 import { cn } from '@/components/ui';
 
@@ -67,11 +69,22 @@ export default function CommandPalette() {
   const { paletteOpen, closePalette, togglePalette } = useUiStore();
   const openDrawer = useUiStore((s) => s.openDrawer);
   const posts = usePostsStore((s) => s.posts);
+  const ideas = useIdeasStore((s) => s.ideas);
+  const media = useMediaStore((s) => s.media);
   const router = useRouter();
 
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [wasPaletteOpen, setWasPaletteOpen] = useState(paletteOpen);
+
+  if (paletteOpen !== wasPaletteOpen) {
+    setWasPaletteOpen(paletteOpen);
+    if (paletteOpen) {
+      setQuery('');
+      setHighlight(0);
+    }
+  }
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -90,16 +103,10 @@ export default function CommandPalette() {
 
   useEffect(() => {
     if (paletteOpen) {
-      setQuery('');
-      setHighlight(0);
       const t = setTimeout(() => inputRef.current?.focus(), 0);
       return () => clearTimeout(t);
     }
   }, [paletteOpen]);
-
-  useEffect(() => {
-    setHighlight(0);
-  }, [query]);
 
   const q = query.trim().toLowerCase();
 
@@ -130,7 +137,7 @@ export default function CommandPalette() {
         },
       }));
 
-      const matchedIdeas = SEED.ideas.filter((i) => i.text.toLowerCase().includes(q)).slice(0, 3);
+      const matchedIdeas = ideas.filter((i) => i.text.toLowerCase().includes(q)).slice(0, 3);
       const ideaItems: PaletteItem[] = matchedIdeas.map((i) => ({
         key: `idea_${i.id}`,
         label: i.text,
@@ -154,7 +161,7 @@ export default function CommandPalette() {
         },
       }));
 
-      const matchedMedia = SEED.media.filter((m) => m.title.toLowerCase().includes(q)).slice(0, 3);
+      const matchedMedia = media.filter((m) => m.title.toLowerCase().includes(q)).slice(0, 3);
       const mediaItems: PaletteItem[] = matchedMedia.map((m) => ({
         key: `media_${m.id}`,
         label: m.title,
@@ -173,15 +180,13 @@ export default function CommandPalette() {
     }
 
     return result.filter((s) => s.items.length > 0);
-  }, [q, posts, router, closePalette, openDrawer]);
+  }, [q, posts, ideas, media, router, closePalette, openDrawer]);
 
   const flatItems = useMemo(() => sections.flatMap((s) => s.items), [sections]);
 
-  useEffect(() => {
-    if (highlight >= flatItems.length && flatItems.length > 0) {
-      setHighlight(flatItems.length - 1);
-    }
-  }, [flatItems.length, highlight]);
+  if (highlight >= flatItems.length && flatItems.length > 0) {
+    setHighlight(flatItems.length - 1);
+  }
 
   if (!paletteOpen) return null;
 
@@ -251,7 +256,10 @@ export default function CommandPalette() {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setHighlight(0);
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Search or jump to…"
             style={{

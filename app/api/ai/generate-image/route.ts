@@ -38,7 +38,7 @@ export async function POST(req: Request) {
 
     // Flat per-image cost against the caller's daily ledger.
     console.info(`[ai:generate-image] biz=${body.businessId} ratio=${body.ratio} cost=$${IMAGE_COST_USD}`);
-    await recordUserUsage(supabase, IMAGE_COST_USD);
+    await recordUserUsage(supabase, IMAGE_COST_USD, user.id);
 
     return NextResponse.json({
       imageBase64: image.base64,

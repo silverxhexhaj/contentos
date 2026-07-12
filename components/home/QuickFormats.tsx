@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useStudioStore } from '@/lib/store/studioStore';
+import { useActiveBusinessId } from '@/lib/store/tenancy';
+import { useAppStore } from '@/lib/store/appStore';
 
 interface QuickFormat {
   label: string;
@@ -45,17 +47,24 @@ const QUICK_FORMATS: QuickFormat[] = [
 export default function QuickFormats() {
   const router = useRouter();
   const loadStudio = useStudioStore((s) => s.loadStudio);
+  const bizId = useActiveBusinessId();
+  const showToast = useAppStore((s) => s.showToast);
 
   return (
     <div className="grid grid-cols-6 gap-[10px]">
       {QUICK_FORMATS.map((q) => (
-        <div
+        <button
           key={q.label}
+          type="button"
           onClick={() => {
-            loadStudio({ format: q.format });
+            if (!bizId) {
+              showToast('Create a business first');
+              return;
+            }
+            loadStudio({ format: q.format, biz: bizId });
             router.push('/create');
           }}
-          className="flex flex-col gap-[9px] cursor-pointer"
+          className="flex flex-col gap-[9px] cursor-pointer text-left"
           style={{
             background: 'var(--surface)',
             borderRadius: 16,
@@ -82,7 +91,7 @@ export default function QuickFormats() {
             </svg>
           </div>
           <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>{q.label}</span>
-        </div>
+        </button>
       ))}
     </div>
   );

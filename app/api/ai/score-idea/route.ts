@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { SEED } from '@/lib/seed';
-import type { BizId } from '@/lib/seed/types';
+import type { AiErrorResponse } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
 
 /** Minimal business descriptor the client sends so scoring can classify into
- *  the user's real workspaces (including ones created after seed), not just the
- *  four SEED businesses. */
+ *  the user's real workspaces. */
 interface BizOption {
   id: string;
   name: string;
@@ -19,7 +17,7 @@ interface BizOption {
 interface ScoreIdeaRequest {
   text: string;
   businessId?: string;
-  /** The user's current businesses; overrides the SEED list when present. */
+  /** The user's current businesses, required for classification. */
   businesses?: BizOption[];
 }
 
@@ -32,41 +30,14 @@ interface ScoreIdeaResponse {
 
 const VALID_FORMATS = ['Post', 'Reel', 'Carousel', 'Story', 'Short', 'LinkedIn post', 'X thread'];
 
-/** Resolve the business options to classify into: the client-supplied list when
- *  non-empty, otherwise the SEED businesses. */
 function resolveBizOptions(businesses?: BizOption[]): BizOption[] {
-  const fromClient = (businesses ?? []).filter(
+  return (businesses ?? []).filter(
     (b): b is BizOption => !!b && typeof b.id === 'string' && !!b.id
   );
-  if (fromClient.length) return fromClient;
-  return Object.values(SEED.businesses).map((b) => ({
-    id: b.id,
-    name: b.name,
-    industry: b.industry,
-  }));
 }
 
 function isKnownBiz(id: string | undefined, options: BizOption[]): id is string {
   return !!id && options.some((b) => b.id === id);
-}
-
-function isValidBizId(id: string | undefined): id is BizId {
-  return !!id && Object.prototype.hasOwnProperty.call(SEED.businesses, id);
-}
-
-/** Best available default business id given the request context. */
-function defaultBiz(businessId: string | undefined, options: BizOption[]): string {
-  if (isKnownBiz(businessId, options)) return businessId;
-  return options[0]?.id ?? (isValidBizId(businessId) ? businessId : 'vento');
-}
-
-function fallbackResponse(businessId: string | undefined, options: BizOption[]): ScoreIdeaResponse {
-  return {
-    biz: defaultBiz(businessId, options),
-    score: 79,
-    fmt: 'Post',
-    angle: 'AI is scoring this idea…',
-  };
 }
 
 function emitScoreTool(options: BizOption[]): Anthropic.Tool {
@@ -124,15 +95,15 @@ export async function POST(req: Request) {
   }
   const { supabase, user } = auth;
 
-  let body: ScoreIdeaRequest | undefined;
-  let options: BizOption[] = resolveBizOptions();
-
   try {
-    body = (await req.json()) as ScoreIdeaRequest;
-    options = resolveBizOptions(body.businesses);
+    const body = (await req.json()) as ScoreIdeaRequest;
+    const options = resolveBizOptions(body.businesses);
+    if (!options.length) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
+    }
 
     if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
-      return NextResponse.json(fallbackResponse(body.businessId, options));
+      return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
     }
 
     const client = createClient();
@@ -153,34 +124,29 @@ export async function POST(req: Request) {
     });
 
     const cost = recordUsage('score-idea', model, response.usage);
-    await recordUserUsage(supabase, cost);
+    await recordUserUsage(supabase, cost, user.id);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
     );
 
     if (!toolUse) {
-      return NextResponse.json(fallbackResponse(body.businessId, options));
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
 
     const input = toolUse.input as Partial<ScoreIdeaResponse> & Record<string, unknown>;
 
-    const biz = isKnownBiz(typeof input.biz === 'string' ? input.biz : undefined, options)
-      ? (input.biz as string)
-      : defaultBiz(body.businessId, options);
-
-    const rawScore = typeof input.score === 'number' ? input.score : 79;
+    const biz = typeof input.biz === 'string' ? input.biz : undefined;
+    const rawScore = typeof input.score === 'number' ? input.score : NaN;
+    const fmt = typeof input.fmt === 'string' ? input.fmt : undefined;
+    const angle = typeof input.angle === 'string' ? input.angle.trim() : '';
+    if (!isKnownBiz(biz, options) || !Number.isFinite(rawScore) || !fmt || !VALID_FORMATS.includes(fmt) || !angle) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
+    }
     const score = Math.max(0, Math.min(100, Math.round(rawScore)));
-
-    const fmt = typeof input.fmt === 'string' && VALID_FORMATS.includes(input.fmt) ? input.fmt : 'Post';
-
-    const angle =
-      typeof input.angle === 'string' && input.angle.trim()
-        ? input.angle.trim()
-        : 'AI is scoring this idea…';
 
     return NextResponse.json({ biz, score, fmt, angle } satisfies ScoreIdeaResponse);
   } catch {
-    return NextResponse.json(fallbackResponse(body?.businessId, options));
+    return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
   }
 }

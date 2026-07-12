@@ -1,19 +1,18 @@
 'use client';
 
-import { SEED } from '@/lib/seed';
-import type { BizId } from '@/lib/seed/types';
-import { useAppStore } from '@/lib/store/appStore';
+import { useBusinessStore } from '@/lib/store/businessStore';
+import type { BizId, SeedPost } from '@/lib/seed/types';
 
-const BEST_FORMAT: Record<BizId, string> = {
-  vento: 'Reels · 09:30',
-  limited: 'LinkedIn · 12:00',
-  amvisa: 'Shorts · 17:45',
-  personal: 'Threads · 09:00',
-};
-
-export function ByBusinessTable() {
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
-  const bizIds = Object.keys(SEED.businesses) as BizId[];
+export function ByBusinessTable({
+  businessIds,
+  posts,
+  onSelectBusiness,
+}: {
+  businessIds: BizId[];
+  posts: SeedPost[];
+  onSelectBusiness: (id: BizId) => void;
+}) {
+  const businesses = useBusinessStore((s) => s.businesses);
 
   return (
     <div>
@@ -21,7 +20,7 @@ export function ByBusinessTable() {
       <div
         className="font-[family-name:var(--font-geist-mono)] grid"
         style={{
-          gridTemplateColumns: '1.4fr 0.8fr 0.8fr 0.8fr 1fr',
+          gridTemplateColumns: '1.4fr 0.8fr 0.8fr 0.8fr',
           gap: 8,
           padding: '6px 0',
           fontSize: 8,
@@ -31,21 +30,31 @@ export function ByBusinessTable() {
         }}
       >
         <span>BUSINESS</span>
-        <span>FOLLOWERS</span>
-        <span>ENG.</span>
-        <span>REACH</span>
-        <span>BEST FORMAT</span>
+        <span>PUBLISHED</span>
+        <span>AVG ER</span>
+        <span>DRAFTS</span>
       </div>
-      {bizIds.map((id) => {
-        const biz = SEED.businesses[id];
-        const kpis = SEED.analytics.kpis[id];
+      {businessIds.map((id) => {
+        const biz = businesses[id];
+        if (!biz) return null;
+        const bizPosts = posts.filter((p) => p.biz === id);
+        const published = bizPosts.filter((p) => p.status === 'published');
+        const drafts = bizPosts.filter((p) => p.status === 'draft' || p.status === 'idea').length;
+        const withEr = published.filter((p) => p.er);
+        const avgEr =
+          withEr.length > 0
+            ? (
+                withEr.reduce((sum, p) => sum + parseFloat(p.er), 0) / withEr.length
+              ).toFixed(1) + '%'
+            : '—';
+
         return (
           <div
             key={id}
-            onClick={() => setWorkspace(id)}
+            onClick={() => onSelectBusiness(id)}
             className="grid items-center cursor-pointer hover:bg-[var(--bg)]"
             style={{
-              gridTemplateColumns: '1.4fr 0.8fr 0.8fr 0.8fr 1fr',
+              gridTemplateColumns: '1.4fr 0.8fr 0.8fr 0.8fr',
               gap: 8,
               padding: '9px 0',
               borderBottom: '1px solid var(--border-hairline)',
@@ -70,15 +79,17 @@ export function ByBusinessTable() {
               {biz.name}
             </span>
             <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11 }}>
-              {kpis?.fol ?? '—'}
+              {published.length}
             </span>
-            <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11, color: 'var(--accent)' }}>
-              {kpis?.er ?? '—'}
+            <span
+              className="font-[family-name:var(--font-geist-mono)]"
+              style={{ fontSize: 11, color: 'var(--accent)' }}
+            >
+              {avgEr}
             </span>
             <span className="font-[family-name:var(--font-geist-mono)]" style={{ fontSize: 11 }}>
-              {kpis?.reach ?? '—'}
+              {drafts}
             </span>
-            <span style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>{BEST_FORMAT[id]}</span>
           </div>
         );
       })}

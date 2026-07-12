@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { usePostsStore } from '@/lib/store/postsStore';
+import { useMediaStore } from '@/lib/store/mediaStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { decoratePost } from '@/lib/posts/decorate';
@@ -47,15 +48,11 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
   const router = useRouter();
   const biz = useBusinessStore((s) => s.businesses[bizId]);
   const posts = usePostsStore((s) => s.posts);
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
+  const setActiveBusiness = useAppStore((s) => s.setActiveBusiness);
   const showToast = useAppStore((s) => s.showToast);
   const loadStudio = useStudioStore((s) => s.loadStudio);
+  const allMedia = useMediaStore((s) => s.media);
   const [tab, setTab] = useState<TabValue>('overview');
-
-  // User-created businesses have no seeded KPI set — show placeholders.
-  const kpi = SEED.analytics.kpis[bizId] ?? {
-    fol: '—', folD: '', er: '—', erD: '', reach: '—', reachD: '', clicks: '—', clicksD: '',
-  };
 
   const bizPosts = useMemo(
     () =>
@@ -72,14 +69,18 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
     [posts, bizId]
   );
 
-  const media = useMemo(() => SEED.media.filter((m) => m.biz === bizId), [bizId]);
+  const publishedPosts = useMemo(
+    () => posts.filter((p) => p.biz === bizId && p.status === 'published').length,
+    [posts, bizId]
+  );
+  const media = useMemo(() => allMedia.filter((m) => m.biz === bizId), [allMedia, bizId]);
 
   const goAnalytics = () => {
-    setWorkspace(bizId);
+    setActiveBusiness(bizId);
     router.push('/analytics');
   };
   const goSettings = () => {
-    setWorkspace(bizId);
+    setActiveBusiness(bizId);
     router.push('/settings');
   };
 
@@ -173,21 +174,21 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 10 }}>
               <Card style={{ padding: '13px 14px' }}>
-                <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.fol}</div>
+                <div style={{ fontSize: 19, fontWeight: 600 }}>{bizPosts.length}</div>
                 <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  Followers <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.folD}</span>
+                  Recent posts
                 </div>
               </Card>
               <Card style={{ padding: '13px 14px' }}>
-                <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.er}</div>
+                <div style={{ fontSize: 19, fontWeight: 600 }}>{publishedPosts}</div>
                 <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  Engagement <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.erD}</span>
+                  Published posts
                 </div>
               </Card>
               <Card style={{ padding: '13px 14px' }}>
-                <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.reach}</div>
+                <div style={{ fontSize: 19, fontWeight: 600 }}>{media.length}</div>
                 <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  Reach 28d <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.reachD}</span>
+                  Media items
                 </div>
               </Card>
               <Card style={{ padding: '13px 14px' }}>
@@ -575,32 +576,9 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
 
       {tab === 'analytics' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 10 }}>
-            <Card style={{ padding: '13px 14px' }}>
-              <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.fol}</div>
-              <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                Followers <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.folD}</span>
-              </div>
-            </Card>
-            <Card style={{ padding: '13px 14px' }}>
-              <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.er}</div>
-              <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                Engagement <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.erD}</span>
-              </div>
-            </Card>
-            <Card style={{ padding: '13px 14px' }}>
-              <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.reach}</div>
-              <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                Reach <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.reachD}</span>
-              </div>
-            </Card>
-            <Card style={{ padding: '13px 14px' }}>
-              <div style={{ fontSize: 19, fontWeight: 600 }}>{kpi.clicks}</div>
-              <div style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 2 }}>
-                Clicks <span style={{ color: '#15803d', fontWeight: 600 }}>{kpi.clicksD}</span>
-              </div>
-            </Card>
-          </div>
+          <Card style={{ padding: '15px 17px', fontSize: 12, color: 'var(--ink-muted)' }}>
+            Analytics data is not available until a connected account reports it.
+          </Card>
           <span onClick={goAnalytics} style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer' }}>
             Open full analytics for {biz.name} →
           </span>

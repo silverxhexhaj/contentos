@@ -1,4 +1,3 @@
-import { SEED } from '@/lib/seed';
 import type { GenerateRequest } from '@/lib/ai/types';
 import { formatGuidance } from '@/lib/ai/formatRules';
 
@@ -43,11 +42,13 @@ const HOOK_FRAMEWORKS =
 
 /**
  * Builds the SYSTEM prompt for a generation request, grounded in the
- * business's brand context from SEED. Guards against missing brand fields
- * since seed data is hand-authored and may be incomplete for some businesses.
+ * business's brand context supplied with the request.
  */
 export function composeBrandPrompt(req: GenerateRequest): string {
-  const biz = req.brand ?? SEED.businesses[req.businessId as keyof typeof SEED.businesses];
+  const biz = req.brand;
+  if (!biz) {
+    throw new Error('Brand context is required to generate content.');
+  }
 
   const lines: string[] = [];
 
@@ -56,19 +57,12 @@ export function composeBrandPrompt(req: GenerateRequest): string {
   );
 
   // ---- Identity ----
-  if (biz) {
-    lines.push('');
-    lines.push('BRAND IDENTITY:');
-    lines.push(`- Name: ${biz.name}`);
-    lines.push(`- Industry: ${biz.industry}`);
-    if (biz.mission) lines.push(`- Mission / positioning: ${biz.mission}`);
-    if (biz.summary) lines.push(`- Summary: ${biz.summary}`);
-  } else {
-    lines.push('');
-    lines.push(
-      'BRAND IDENTITY: No brand profile found for this business id — write in a neutral, professional, engaging voice.'
-    );
-  }
+  lines.push('');
+  lines.push('BRAND IDENTITY:');
+  lines.push(`- Name: ${biz.name}`);
+  lines.push(`- Industry: ${biz.industry}`);
+  if (biz.mission) lines.push(`- Mission / positioning: ${biz.mission}`);
+  if (biz.summary) lines.push(`- Summary: ${biz.summary}`);
 
   // ---- Voice ----
   if (biz?.style || biz?.tones?.length || biz?.kw?.length || biz?.avoid?.length) {

@@ -5,7 +5,7 @@ import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
-import type { BizId, PlatformId } from '@/lib/seed/types';
+import type { BizId } from '@/lib/seed/types';
 import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
 import { Button, Modal } from '@/components/ui';
 import { Instagram } from './previews/Instagram';
@@ -77,9 +77,7 @@ export function PreviewPanel() {
   const [customDateTime, setCustomDateTime] = React.useState('');
   const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
 
-  // DB-backed business (user-created ones aren't in SEED).
-  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
-  const business = storeBiz ?? SEED.businesses[biz as BizId];
+  const business = useBusinessStore((s) => s.businesses[biz as BizId]);
   const platform = SEED.platforms.find((p) => p.id === preview);
 
   const rawCaption = captionLive || caption;
