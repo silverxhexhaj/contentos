@@ -1,8 +1,8 @@
 'use client';
 
 import { Button, Card } from '@/components/ui';
-import { SEED } from '@/lib/seed';
 import type { SeedSkill } from '@/lib/seed/types';
+import { useBusinessStore } from '@/lib/store/businessStore';
 
 export interface SkillCardProps {
   skill: SeedSkill;
@@ -20,7 +20,7 @@ function initials(name: string): string {
 }
 
 export function SkillCard({ skill, isFav, onToggleFav, onUse }: SkillCardProps) {
-  const biz = skill.biz ? SEED.businesses[skill.biz] : null;
+  const biz = useBusinessStore((s) => (skill.biz ? s.businesses[skill.biz] ?? null : null));
 
   return (
     <Card

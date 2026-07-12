@@ -8,11 +8,12 @@ type PostsState = {
   posts: SeedPost[];
   hydrated: boolean;
   userId: string | null;
+  saving: boolean;
   hydrate: (posts: SeedPost[], userId: string) => void;
-  addPost: (post: SeedPost) => void;
-  updatePost: (id: string, patch: Partial<SeedPost>) => void;
-  removePost: (id: string) => void;
-  duplicatePost: (id: string) => void;
+  addPost: (post: SeedPost) => Promise<void>;
+  updatePost: (id: string, patch: Partial<SeedPost>) => Promise<void>;
+  removePost: (id: string) => Promise<void>;
+  duplicatePost: (id: string) => Promise<void>;
 };
 
 function reportSaveError(err: unknown) {
@@ -24,39 +25,77 @@ export const usePostsStore = create<PostsState>((set, get) => ({
   posts: [],
   hydrated: false,
   userId: null,
+  saving: false,
 
   hydrate: (posts, userId) => set(() => ({ posts, hydrated: true, userId })),
 
-  addPost: (post) => {
-    const newPost: SeedPost = { ...post, id: crypto.randomUUID() };
-    set((s) => ({ posts: [newPost, ...s.posts] }));
+  addPost: async (post) => {
+    const newPost: SeedPost = { ...post, id: post.id || crypto.randomUUID() };
+    const previous = get().posts;
+    set((s) => ({ posts: [newPost, ...s.posts], saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
-    upsertPost(createBrowserClient(), newPost, userId).catch(reportSaveError);
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertPost(createBrowserClient(), newPost, userId);
+      set({ saving: false });
+    } catch (err) {
+      set({ posts: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  updatePost: (id, patch) => {
+  updatePost: async (id, patch) => {
+    const previous = get().posts;
     set((s) => ({
       posts: s.posts.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      saving: true,
     }));
 
     const { userId, posts } = get();
-    if (!userId) return;
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
     const merged = posts.find((p) => p.id === id);
-    if (!merged) return;
-    upsertPost(createBrowserClient(), merged, userId).catch(reportSaveError);
+    if (!merged) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertPost(createBrowserClient(), merged, userId);
+      set({ saving: false });
+    } catch (err) {
+      set({ posts: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  removePost: (id) => {
-    set((s) => ({ posts: s.posts.filter((p) => p.id !== id) }));
+  removePost: async (id) => {
+    const previous = get().posts;
+    set((s) => ({ posts: s.posts.filter((p) => p.id !== id), saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
-    deletePost(createBrowserClient(), id).catch(reportSaveError);
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await deletePost(createBrowserClient(), id);
+      set({ saving: false });
+    } catch (err) {
+      set({ posts: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  duplicatePost: (id) => {
+  duplicatePost: async (id) => {
     const original = get().posts.find((p) => p.id === id);
     if (!original) return;
     const copy: SeedPost = {
@@ -64,10 +103,6 @@ export const usePostsStore = create<PostsState>((set, get) => ({
       id: crypto.randomUUID(),
       status: 'draft',
     };
-    set((s) => ({ posts: [copy, ...s.posts] }));
-
-    const { userId } = get();
-    if (!userId) return;
-    upsertPost(createBrowserClient(), copy, userId).catch(reportSaveError);
+    await get().addPost(copy);
   },
 }));

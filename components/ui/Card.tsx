@@ -36,7 +36,7 @@ export function Card({
   );
 }
 
-export interface CardTitleProps extends React.HTMLAttributes<HTMLDivElement> {}
+export type CardTitleProps = React.HTMLAttributes<HTMLDivElement>;
 
 export function CardTitle({ className, style, children, ...rest }: CardTitleProps) {
   return (
@@ -50,7 +50,7 @@ export function CardTitle({ className, style, children, ...rest }: CardTitleProp
   );
 }
 
-export interface EyebrowProps extends React.HTMLAttributes<HTMLSpanElement> {}
+export type EyebrowProps = React.HTMLAttributes<HTMLSpanElement>;
 
 export function Eyebrow({ className, style, children, ...rest }: EyebrowProps) {
   return (

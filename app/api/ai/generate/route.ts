@@ -1,55 +1,36 @@
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { SEED } from '@/lib/seed';
-import type { GenerateRequest, GenerateResponse } from '@/lib/ai/types';
+import type { AiErrorResponse, GenerateRequest, GenerateResponse } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { composeBrandPrompt } from '@/lib/ai/composeBrandPrompt';
 import { requireUser } from '@/lib/auth/requireUser';
 
-function firstLine(text: string): string {
-  if (!text) return '';
-  const line = text.split('\n')[0]?.trim();
-  return line || text.trim();
-}
-
-function fallbackResponse(businessId: string): GenerateResponse {
-  const generations = SEED.generations as Record<string, (typeof SEED.generations)['vento']>;
-  const g = generations[businessId] ?? generations.vento;
-  return {
-    hooks: [g.hook, firstLine(g.v2), firstLine(g.v3)],
-    captions: { v1: g.cap, v2: g.v2, v3: g.v3 },
-    hashtags: g.tags,
-    cta: g.cta,
-  };
-}
-
-function normalizeGenerateResponse(input: unknown, businessId: string): GenerateResponse {
-  const fallback = fallbackResponse(businessId);
-  if (!input || typeof input !== 'object') return fallback;
+function normalizeGenerateResponse(input: unknown): GenerateResponse | null {
+  if (!input || typeof input !== 'object') return null;
 
   const obj = input as Partial<GenerateResponse> & Record<string, unknown>;
-
-  let hooks = Array.isArray(obj.hooks) ? obj.hooks.filter((h): h is string => typeof h === 'string') : [];
-  if (hooks.length < 3) {
-    hooks = [...hooks, ...fallback.hooks].slice(0, 3);
-  } else if (hooks.length > 3) {
-    hooks = hooks.slice(0, 3);
-  }
+  const hooks = Array.isArray(obj.hooks)
+    ? obj.hooks.map((h) => (typeof h === 'string' ? h.trim() : '')).filter(Boolean)
+    : [];
+  if (hooks.length !== 3) return null;
 
   const captionsInput = (obj.captions ?? {}) as Partial<GenerateResponse['captions']>;
   const captions = {
-    v1: typeof captionsInput.v1 === 'string' && captionsInput.v1 ? captionsInput.v1 : fallback.captions.v1,
-    v2: typeof captionsInput.v2 === 'string' && captionsInput.v2 ? captionsInput.v2 : fallback.captions.v2,
-    v3: typeof captionsInput.v3 === 'string' && captionsInput.v3 ? captionsInput.v3 : fallback.captions.v3,
+    v1: typeof captionsInput.v1 === 'string' ? captionsInput.v1.trim() : '',
+    v2: typeof captionsInput.v2 === 'string' ? captionsInput.v2.trim() : '',
+    v3: typeof captionsInput.v3 === 'string' ? captionsInput.v3.trim() : '',
   };
+  if (!captions.v1 || !captions.v2 || !captions.v3) return null;
 
-  const hashtags = Array.isArray(obj.hashtags)
-    ? obj.hashtags.filter((h): h is string => typeof h === 'string')
-    : fallback.hashtags;
+  if (!Array.isArray(obj.hashtags)) return null;
+  const hashtags = obj.hashtags
+    .map((h) => (typeof h === 'string' ? h.trim() : ''))
+    .filter(Boolean);
 
-  const cta = typeof obj.cta === 'string' && obj.cta ? obj.cta : fallback.cta;
+  const cta = typeof obj.cta === 'string' ? obj.cta.trim() : '';
+  if (!cta) return null;
 
   return { hooks, captions, hashtags, cta };
 }
@@ -142,7 +123,10 @@ export async function POST(req: Request) {
     body = (await req.json()) as GenerateRequest;
 
     if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
-      return NextResponse.json(normalizeGenerateResponse(undefined, body.businessId));
+      return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
+    }
+    if (!body.brand) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
     }
 
     const client = createClient();
@@ -166,17 +150,21 @@ export async function POST(req: Request) {
     });
 
     const cost = recordUsage('generate', model, response.usage);
-    await recordUserUsage(supabase, cost);
+    await recordUserUsage(supabase, cost, user.id);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
     );
 
     if (!toolUse) {
-      return NextResponse.json(normalizeGenerateResponse(undefined, body.businessId));
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
 
-    let result = normalizeGenerateResponse(toolUse.input, body.businessId);
+    const initialResult = normalizeGenerateResponse(toolUse.input);
+    if (!initialResult) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
+    }
+    let result = initialResult;
 
     // Self-critique pass — budget-guarded and best-effort: a failure here
     // never degrades the response below the first-pass draft.
@@ -185,8 +173,9 @@ export async function POST(req: Request) {
         const refined = await refinePass(client, model, system, userMessage, result);
         if (refined) {
           const refineCost = recordUsage('generate-refine', model, refined.usage);
-          await recordUserUsage(supabase, refineCost);
-          result = normalizeGenerateResponse(refined.refined, body.businessId);
+          await recordUserUsage(supabase, refineCost, user.id);
+          const normalizedRefinement = normalizeGenerateResponse(refined.refined);
+          if (normalizedRefinement) result = normalizedRefinement;
         }
       } catch {
         // keep the first-pass result
@@ -195,6 +184,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json(result);
   } catch {
-    return NextResponse.json(normalizeGenerateResponse(undefined, body?.businessId ?? 'vento'));
+    return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
   }
 }

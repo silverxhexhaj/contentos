@@ -10,6 +10,7 @@ import { requestBrandAutofill, draftToPatch } from '@/lib/ai/brandAutofillClient
 interface NewBusinessModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: (id: string) => void;
 }
 
 const fieldLabel: React.CSSProperties = {
@@ -37,11 +38,10 @@ const SparkleIcon = (
   </svg>
 );
 
-export default function NewBusinessModal({ open, onOpenChange }: NewBusinessModalProps) {
+export default function NewBusinessModal({ open, onOpenChange, onCreated }: NewBusinessModalProps) {
   const router = useRouter();
   const addBusiness = useBusinessStore((s) => s.addBusiness);
   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
   const showToast = useAppStore((s) => s.showToast);
 
   const [name, setName] = useState('');
@@ -61,50 +61,56 @@ export default function NewBusinessModal({ open, onOpenChange }: NewBusinessModa
   }
 
   function finish(id: string) {
-    setWorkspace(id);
     onOpenChange(false);
     reset();
-    router.push('/settings');
+    if (onCreated) onCreated(id);
+    else router.push('/settings');
   }
 
-  /** Create the business with no brand context — user fills it in manually. */
-  function handleCreateBlank() {
+  async function handleCreateBlank() {
     if (!valid || busy) return;
-    const id = addBusiness({ name, industry, site, handle, mission });
-    showToast(`${name.trim()} created — set up its brand voice`);
-    finish(id);
+    setBusy(true);
+    try {
+      const id = await addBusiness({ name, industry, site, handle, mission });
+      showToast(`${name.trim()} created — set up its brand voice`);
+      finish(id);
+    } catch {
+      setBusy(false);
+    }
   }
 
-  /** Create the business, then draft its full brand profile with AI. */
   async function handleSmartCreate() {
     if (!valid || busy) return;
     setBusy(true);
 
-    const id = addBusiness({ name, industry, site, handle, mission });
-    const created = useBusinessStore.getState().businesses[id];
+    try {
+      const id = await addBusiness({ name, industry, site, handle, mission });
+      const created = useBusinessStore.getState().businesses[id];
 
-    const resp = await requestBrandAutofill({
-      name: name.trim(),
-      industry: industry.trim(),
-      website: site.trim() || undefined,
-      description: mission.trim() || undefined,
-    });
+      const resp = await requestBrandAutofill({
+        name: name.trim(),
+        industry: industry.trim(),
+        website: site.trim() || undefined,
+        description: mission.trim() || undefined,
+      });
 
-    if (resp.error === 'unavailable') {
-      showToast(`${name.trim()} created — AI setup is off, fill the brand in manually`);
-    } else if (resp.error === 'failed' || !created) {
-      showToast(`${name.trim()} created — couldn't draft the brand, add it manually`);
-    } else {
-      const patch = draftToPatch(resp.profile, created, 'replace');
-      updateBusiness(id, patch);
-      showToast(
-        resp.sourced
-          ? `${name.trim()} created — brand drafted from ${site.trim()}. Review & refine →`
-          : `${name.trim()} created — brand drafted by AI. Review & refine →`
-      );
+      if (resp.error === 'unavailable') {
+        showToast(`${name.trim()} created — AI setup is off, fill the brand in manually`);
+      } else if (resp.error === 'failed' || !created) {
+        showToast(`${name.trim()} created — couldn't draft the brand, add it manually`);
+      } else {
+        await updateBusiness(id, draftToPatch(resp.profile, created, 'replace'));
+        showToast(
+          resp.sourced
+            ? `${name.trim()} created — brand drafted from ${site.trim()}. Review & refine →`
+            : `${name.trim()} created — brand drafted by AI. Review & refine →`
+        );
+      }
+
+      finish(id);
+    } catch {
+      setBusy(false);
     }
-
-    finish(id);
   }
 
   const valid = Boolean(name.trim() && industry.trim());
@@ -113,7 +119,7 @@ export default function NewBusinessModal({ open, onOpenChange }: NewBusinessModa
     <Modal
       open={open}
       onOpenChange={(next) => {
-        if (busy) return; // don't let the modal close mid-generation
+        if (busy) return;
         onOpenChange(next);
       }}
       title="Add business"

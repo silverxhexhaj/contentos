@@ -11,6 +11,8 @@ const STATUS_ORDER: StatusId[] = [
   'draft',
   'progress',
   'ready',
+  'approval',
+  'approved',
   'scheduled',
   'published',
   'failed',
@@ -21,45 +23,51 @@ export interface LibraryFiltersProps {
   status: StatusId | 'all';
   onBizChange: (biz: BizId | 'all') => void;
   onStatusChange: (status: StatusId | 'all') => void;
+  hideBizFilter?: boolean;
 }
 
-export function LibraryFilters({ biz, status, onBizChange, onStatusChange }: LibraryFiltersProps) {
-  // DB-backed businesses (includes user-created); seed as pre-hydration fallback.
+export function LibraryFilters({
+  biz,
+  status,
+  onBizChange,
+  onStatusChange,
+  hideBizFilter = false,
+}: LibraryFiltersProps) {
   const bizMap = useBusinessStore((s) => s.businesses);
   const businesses = useMemo(() => {
     const ids = orderedBusinessIds(bizMap);
-    return ids.length ? ids.map((id) => bizMap[id]) : Object.values(SEED.businesses);
+    return ids.map((id) => bizMap[id]).filter(Boolean);
   }, [bizMap]);
 
   return (
-    <div
-      className="flex flex-wrap items-center gap-2"
-      style={{ padding: '0 28px 14px' }}
-    >
-      <Chip active={biz === 'all'} onClick={() => onBizChange('all')}>
-        All
-      </Chip>
-      {businesses.map((b) => (
-        <Chip
-          key={b.id}
-          active={biz === b.id}
-          leadingSwatch={b.color}
-          onClick={() => onBizChange(b.id)}
-        >
-          {b.id === 'personal' ? 'Personal' : b.name}
-        </Chip>
-      ))}
-
-      <span
-        aria-hidden
-        style={{
-          width: 1,
-          height: 18,
-          background: 'var(--border)',
-          margin: '0 4px',
-          flexShrink: 0,
-        }}
-      />
+    <div className="flex flex-wrap items-center gap-2" style={{ padding: '0 28px 14px' }}>
+      {!hideBizFilter ? (
+        <>
+          <Chip active={biz === 'all'} onClick={() => onBizChange('all')}>
+            All
+          </Chip>
+          {businesses.map((b) => (
+            <Chip
+              key={b.id}
+              active={biz === b.id}
+              leadingSwatch={b.color}
+              onClick={() => onBizChange(b.id)}
+            >
+              {b.name}
+            </Chip>
+          ))}
+          <span
+            aria-hidden
+            style={{
+              width: 1,
+              height: 18,
+              background: 'var(--border)',
+              margin: '0 4px',
+              flexShrink: 0,
+            }}
+          />
+        </>
+      ) : null}
 
       <Chip active={status === 'all'} onClick={() => onStatusChange('all')}>
         All
@@ -73,11 +81,7 @@ export function LibraryFilters({ biz, status, onBizChange, onStatusChange }: Lib
             key={sId}
             active={active}
             onClick={() => onStatusChange(sId)}
-            style={
-              active
-                ? { background: s.bg, color: s.color, borderColor: s.bg }
-                : undefined
-            }
+            style={active ? { background: s.bg, color: s.color, borderColor: s.bg } : undefined}
           >
             {s.label}
           </Chip>

@@ -6,9 +6,9 @@
 //      exponential backoff; we bump the default and add a per-request timeout.
 //   2. Usage    — every call's token usage is logged with an estimated USD cost.
 //   3. Budget   — a best-effort spend ceiling. When the running total for the
-//      current server process crosses AI_MONTHLY_BUDGET_USD, routes fall back to
-//      canned data instead of spending more. (In-memory; resets on restart /
-//      per serverless instance — a real deployment would back this with a DB.)
+//      current server process crosses AI_MONTHLY_BUDGET_USD, routes report that
+//      AI is unavailable instead of spending more. (In-memory; resets on restart
+//      / per serverless instance — a real deployment would back this with a DB.)
 
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -58,7 +58,7 @@ export function estimateCostUsd(model: string, usage: Anthropic.Usage | undefine
 
 /**
  * True when there is still budget headroom (or no budget configured). Routes
- * should check this before calling the API and use their canned fallback when
+ * should check this before calling the API and return an unavailable error when
  * it returns false.
  */
 export function withinBudget(): boolean {

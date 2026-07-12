@@ -1,32 +1,23 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import type { BizId, SeedBusiness } from '@/lib/seed/types';
+import { resolveBusinessId } from '@/lib/store/tenancy';
 
-export type Business = {
-  id: string;
-  name: string;
-  short: string;
-  color: string;
-  caption: string;
-};
-
-export const BUSINESSES: Business[] = [
-  { id: 'personal', name: 'Silver Xhexhaj', short: 'SX', color: '#3f4a54', caption: 'Personal' },
-  { id: 'vento', name: 'Vento Caffè', short: 'V', color: '#7c5c3e', caption: 'Coffee subscription' },
-  { id: 'limited', name: 'LimitedLabs', short: 'L', color: '#101013', caption: 'AI agency' },
-  { id: 'amvisa', name: 'Amvisa', short: 'A', color: '#b45309', caption: 'Home e-commerce' },
-];
-
-export type Scope = 'current' | 'all';
 export type Theme = 'light' | 'dark';
 
 type AppState = {
-  workspace: string;
-  lastBiz: string;
-  scope: Scope;
+  /** Validated active business slug — null until hydration or when user has none. */
+  activeBusinessId: BizId | null;
+  /** Raw preference from localStorage before businesses hydrate. */
+  preferredBusinessId: string | null;
   theme: Theme;
   toast: string;
-  setWorkspace: (id: string) => void;
-  setScope: (s: Scope) => void;
+  setActiveBusiness: (id: string) => void;
+  /**
+   * After businesses hydrate, validate preferredBusinessId and set
+   * activeBusinessId. Call whenever the business catalog changes.
+   */
+  syncBusinessCatalog: (businesses: Record<string, SeedBusiness>) => void;
   toggleTheme: () => void;
   showToast: (msg: string) => void;
 };
@@ -43,13 +34,20 @@ function applyTheme(theme: Theme) {
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
-      workspace: 'vento',
-      lastBiz: 'vento',
-      scope: 'current',
+      activeBusinessId: null,
+      preferredBusinessId: null,
       theme: 'light',
       toast: '',
-      setWorkspace: (id) => set({ workspace: id, lastBiz: id, scope: 'current' }),
-      setScope: (s) => set({ scope: s }),
+      setActiveBusiness: (id) =>
+        set({ activeBusinessId: id, preferredBusinessId: id }),
+      syncBusinessCatalog: (businesses) => {
+        const preferred = get().preferredBusinessId ?? get().activeBusinessId;
+        const resolved = resolveBusinessId(preferred, businesses);
+        set({
+          activeBusinessId: resolved,
+          preferredBusinessId: resolved,
+        });
+      },
       toggleTheme: () => {
         const next: Theme = get().theme === 'light' ? 'dark' : 'light';
         applyTheme(next);
@@ -66,17 +64,35 @@ export const useAppStore = create<AppState>()(
     {
       name: 'contentos-app',
       storage: createJSONStorage(() => localStorage),
-      // Only persist user-selected preferences; `toast` is ephemeral UI state.
       partialize: (s) => ({
-        workspace: s.workspace,
-        lastBiz: s.lastBiz,
-        scope: s.scope,
+        preferredBusinessId: s.preferredBusinessId ?? s.activeBusinessId,
         theme: s.theme,
       }),
-      // Re-apply the restored theme to <html> once the persisted value loads.
+      // Migrate old persisted shape (workspace / lastBiz / scope).
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Record<string, unknown>;
+        const preferred =
+          (typeof p.preferredBusinessId === 'string' && p.preferredBusinessId) ||
+          (typeof p.workspace === 'string' && p.workspace !== 'all' ? p.workspace : null) ||
+          (typeof p.lastBiz === 'string' ? p.lastBiz : null) ||
+          current.preferredBusinessId;
+        return {
+          ...current,
+          ...p,
+          preferredBusinessId: preferred,
+          activeBusinessId: current.activeBusinessId,
+          // Drop legacy fields if present on the merged object.
+          workspace: undefined,
+          lastBiz: undefined,
+          scope: undefined,
+        } as AppState;
+      },
       onRehydrateStorage: () => (state) => {
         if (state) applyTheme(state.theme);
       },
     }
   )
 );
+
+/** @deprecated Use useAppStore / businessStore — kept briefly for any stragglers. */
+export const BUSINESSES: never[] = [];

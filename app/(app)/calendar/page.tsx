@@ -15,6 +15,7 @@ import { useUiStore } from '@/lib/store/uiStore';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
+import { useActiveBusinessId, useScopedPosts } from '@/lib/store/tenancy';
 import { decoratePost, type DecoratedPost } from '@/lib/posts/decorate';
 import {
   addDays,
@@ -27,7 +28,7 @@ import {
   sameYearMonth,
   startOfWeekMonday,
 } from '@/lib/posts/dates';
-import type { BizId, PlatformId, SeedPost, StatusId } from '@/lib/seed/types';
+import type { PlatformId, SeedPost, StatusId } from '@/lib/seed/types';
 import type { PlannedPost, PlanWeekResponse } from '@/app/api/ai/plan-week/route';
 import CalendarHeader, { type CalView } from '@/components/calendar/CalendarHeader';
 import FilterRow from '@/components/calendar/FilterRow';
@@ -45,11 +46,13 @@ function shiftMonth(year: number, month: number, delta: number): { year: number;
 
 export default function CalendarPage() {
   const router = useRouter();
-  const posts = usePostsStore((s) => s.posts);
+  const posts = useScopedPosts();
+  const allPosts = usePostsStore((s) => s.posts);
   const updatePost = usePostsStore((s) => s.updatePost);
   const openDrawer = useUiStore((s) => s.openDrawer);
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const showToast = useAppStore((s) => s.showToast);
+  const activeBusinessId = useActiveBusinessId();
 
   const now = new Date();
   const [view, setView] = useState<CalView>('month');
@@ -58,18 +61,21 @@ export default function CalendarPage() {
     month: now.getMonth() + 1,
   }));
   const [weekStart, setWeekStart] = useState(() => startOfWeekMonday(now));
-  const [calBiz, setCalBiz] = useState<BizId | 'all'>('all');
   const [calPlats, setCalPlats] = useState<Set<PlatformId>>(new Set());
   const [best, setBest] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [filterBiz, setFilterBiz] = useState(activeBusinessId);
+
+  if (filterBiz !== activeBusinessId) {
+    setFilterBiz(activeBusinessId);
+    setCalPlats(new Set());
+  }
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const { onCalByDay, weekByDay, unsched, onCalCount } = useMemo(() => {
-    const pass = (biz: BizId, pl: PlatformId) =>
-      (calBiz === 'all' || biz === calBiz) && (calPlats.size === 0 || calPlats.has(pl));
-
-    const filtered = posts.filter((p) => pass(p.biz, p.pl));
+    const pass = (pl: PlatformId) => calPlats.size === 0 || calPlats.has(pl);
+    const filtered = posts.filter((p) => pass(p.pl));
     const onCal = filtered.filter((p) => ON_CAL.includes(p.status)).map(decoratePost);
     const unscheduled = filtered.filter((p) => UNSCHED.includes(p.status)).map(decoratePost);
 
@@ -99,7 +105,7 @@ export default function CalendarPage() {
       unsched: unscheduled,
       onCalCount: onCal.length,
     };
-  }, [posts, calBiz, calPlats, cursor.year, cursor.month, weekStart]);
+  }, [posts, calPlats, cursor.year, cursor.month, weekStart]);
 
   const headerLabel =
     view === 'month'
@@ -131,18 +137,20 @@ export default function CalendarPage() {
   };
 
   const newPost = (dateKey?: number) => {
-    loadStudio({});
+    if (!activeBusinessId) {
+      showToast('Create a business first');
+      return;
+    }
+    loadStudio({ biz: activeBusinessId });
     if (dateKey) showToast(`New post for ${formatDateLabel(dateKey)} — describe it and generate`);
     router.push('/create');
   };
 
   const planWeek = async () => {
     if (planning) return;
-
-    const workspace = useAppStore.getState().workspace;
-    const targetBiz = calBiz !== 'all' ? calBiz : workspace !== 'all' ? workspace : null;
+    const targetBiz = activeBusinessId;
     if (!targetBiz) {
-      showToast('Filter to one business first — the plan is written in its voice');
+      showToast('Select a business first');
       return;
     }
     const brand = useBusinessStore.getState().businesses[targetBiz];
@@ -156,7 +164,6 @@ export default function CalendarPage() {
     const startKey = dateKeyFromDate(tomorrow);
     const endKey = dateKeyFromDate(weekEnd);
     const existingPlanned = posts.filter((p) => {
-      if (p.biz !== targetBiz) return false;
       if (!['ready', 'scheduled', 'draft'].includes(p.status)) return false;
       const key = dateKeyFromDate(dateFromKey(p.day));
       return key >= startKey && key <= endKey;
@@ -212,7 +219,7 @@ export default function CalendarPage() {
           hashtags: p.hashtags?.length ? p.hashtags : undefined,
           cta: p.cta || undefined,
         };
-        addPost(post);
+        await addPost(post);
       }
 
       setWeekStart(startOfWeekMonday(tomorrow));
@@ -232,11 +239,11 @@ export default function CalendarPage() {
     const postId = e.active.data.current?.postId as string | undefined;
     const wasUnscheduled = e.active.data.current?.wasUnscheduled as boolean | undefined;
     if (!postId) return;
-    const current = posts.find((p) => p.id === postId);
+    const current = allPosts.find((p) => p.id === postId);
     if (!current) return;
     const currentKey = dateKeyFromDate(dateFromKey(current.day));
     if (currentKey === day && !wasUnscheduled) return;
-    updatePost(postId, { day, status: wasUnscheduled ? 'scheduled' : current.status });
+    void updatePost(postId, { day, status: wasUnscheduled ? 'scheduled' : current.status });
     showToast(`${wasUnscheduled ? 'Scheduled for' : 'Moved to'} ${formatDateLabel(day)}`);
   };
 
@@ -251,7 +258,11 @@ export default function CalendarPage() {
         onViewChange={(v) => {
           setView(v);
           if (v === 'week') {
-            const mid = new Date(cursor.year, cursor.month - 1, Math.min(15, parseDateKey(dateKeyFromDate(now)).day));
+            const mid = new Date(
+              cursor.year,
+              cursor.month - 1,
+              Math.min(15, parseDateKey(dateKeyFromDate(now)).day)
+            );
             setWeekStart(startOfWeekMonday(mid));
           }
         }}
@@ -267,8 +278,6 @@ export default function CalendarPage() {
       />
 
       <FilterRow
-        calBiz={calBiz}
-        onBizChange={setCalBiz}
         calPlats={calPlats}
         onTogglePlat={togglePlat}
         onCal={onCalCount}

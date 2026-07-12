@@ -1,5 +1,6 @@
 import Shell from '@/components/shell/Shell';
 import DataProvider from '@/components/providers/DataProvider';
+import FirstBusinessGate from '@/components/providers/FirstBusinessGate';
 
 export default function AppLayout({
   children,
@@ -8,7 +9,9 @@ export default function AppLayout({
 }>) {
   return (
     <DataProvider>
-      <Shell>{children}</Shell>
+      <Shell>
+        <FirstBusinessGate>{children}</FirstBusinessGate>
+      </Shell>
     </DataProvider>
   );
 }

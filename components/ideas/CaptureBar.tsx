@@ -4,6 +4,7 @@ import * as React from 'react';
 import { useIdeasStore } from '@/lib/store/ideasStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
+import { useActiveBusinessId } from '@/lib/store/tenancy';
 import { Button, cn } from '@/components/ui';
 import type { SeedIdea } from '@/lib/seed/types';
 
@@ -14,7 +15,7 @@ export function CaptureBar() {
   const addIdea = useIdeasStore((s) => s.addIdea);
   const updateIdea = useIdeasStore((s) => s.updateIdea);
   const businesses = useBusinessStore((s) => s.businesses);
-  const workspace = useAppStore((s) => s.workspace);
+  const activeBusinessId = useActiveBusinessId();
   const showToast = useAppStore((s) => s.showToast);
 
   const save = React.useCallback(() => {
@@ -31,8 +32,11 @@ export function CaptureBar() {
       .filter(Boolean)
       .map((b) => ({ id: b.id, name: b.name, industry: b.industry }));
 
-    const fallbackBiz = bizOptions[0]?.id ?? 'vento';
-    const biz = workspace === 'all' ? fallbackBiz : workspace;
+    if (!activeBusinessId || !businesses[activeBusinessId]) {
+      showToast('Select a business before saving an idea');
+      return;
+    }
+    const biz = activeBusinessId;
     ideaCounter += 1;
     const id = `in${Date.now()}${ideaCounter}`;
 
@@ -41,7 +45,7 @@ export function CaptureBar() {
       kind: 'note',
       text: t,
       src: 'Quick note · just now',
-      score: 79,
+      score: 0,
       biz: biz as SeedIdea['biz'],
       fmt: 'Post',
       angle: 'AI is scoring this idea…',
@@ -58,7 +62,7 @@ export function CaptureBar() {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data) {
+        if (data && !data.error) {
           updateIdea(id, {
             biz: data.biz,
             score: data.score,
@@ -68,9 +72,9 @@ export function CaptureBar() {
         }
       })
       .catch(() => {
-        /* leave provisional idea as-is on failure */
+        updateIdea(id, { score: 0, angle: 'Scoring unavailable' });
       });
-  }, [text, workspace, businesses, addIdea, updateIdea, showToast]);
+  }, [text, activeBusinessId, businesses, addIdea, updateIdea, showToast]);
 
   const onAttach = React.useCallback(
     (kind: string) => {

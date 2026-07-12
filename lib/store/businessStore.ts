@@ -17,9 +17,10 @@ export interface BusinessState {
   businesses: Record<BizId, SeedBusiness>;
   hydrated: boolean;
   userId: string | null;
+  saving: boolean;
   hydrate: (list: SeedBusiness[], userId: string) => void;
-  addBusiness: (input: NewBusinessInput) => BizId;
-  updateBusiness: (id: BizId, patch: Partial<SeedBusiness>) => void;
+  addBusiness: (input: NewBusinessInput) => Promise<BizId>;
+  updateBusiness: (id: BizId, patch: Partial<SeedBusiness>) => Promise<void>;
   getBusiness: (id: BizId) => SeedBusiness | undefined;
 }
 
@@ -47,18 +48,18 @@ export const useBusinessStore = create<BusinessState>((set, get) => ({
   businesses: {} as Record<BizId, SeedBusiness>,
   hydrated: false,
   userId: null,
+  saving: false,
 
-  hydrate: (list, userId) =>
-    set(() => ({
-      businesses: list.reduce((acc, business) => {
-        acc[business.id] = business;
-        return acc;
-      }, {} as Record<BizId, SeedBusiness>),
-      hydrated: true,
-      userId,
-    })),
+  hydrate: (list, userId) => {
+    const businesses = list.reduce((acc, business) => {
+      acc[business.id] = business;
+      return acc;
+    }, {} as Record<BizId, SeedBusiness>);
+    set({ businesses, hydrated: true, userId });
+    useAppStore.getState().syncBusinessCatalog(businesses);
+  },
 
-  addBusiness: (input) => {
+  addBusiness: async (input) => {
     const { businesses, userId } = get();
 
     const base = slugify(input.name);
@@ -93,52 +94,72 @@ export const useBusinessStore = create<BusinessState>((set, get) => ({
       examples: [],
     };
 
-    set((state) => ({ businesses: { ...state.businesses, [id]: business } }));
+    const previous = get().businesses;
+    set((state) => ({
+      businesses: { ...state.businesses, [id]: business },
+      saving: true,
+    }));
+    useAppStore.getState().setActiveBusiness(id);
+    useAppStore.getState().syncBusinessCatalog({ ...previous, [id]: business });
 
-    if (userId) {
-      upsertBusiness(createBrowserClient(), business, userId).catch((err) => {
-        console.error('Failed to save new business', err);
-        useAppStore.getState().showToast('Could not save the new business');
-      });
+    if (!userId) {
+      set({ saving: false });
+      return id;
+    }
+
+    try {
+      await upsertBusiness(createBrowserClient(), business, userId);
+      set({ saving: false });
+    } catch (err) {
+      console.error('Failed to save new business', err);
+      set({ businesses: previous, saving: false });
+      useAppStore.getState().syncBusinessCatalog(previous);
+      useAppStore.getState().showToast('Could not save the new business');
+      throw err;
     }
 
     return id;
   },
 
-  updateBusiness: (id, patch) => {
+  updateBusiness: async (id, patch) => {
+    const previous = get().businesses;
+    const current = previous[id];
+    if (!current) return;
+
+    const updated = { ...current, ...patch };
     set((state) => ({
-      businesses: {
-        ...state.businesses,
-        [id]: { ...state.businesses[id], ...patch },
-      },
+      businesses: { ...state.businesses, [id]: updated },
+      saving: true,
     }));
 
     const { userId, businesses } = get();
-    if (!userId) return;
-    const updated = businesses[id];
-    if (!updated) return;
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
 
-    upsertBusiness(createBrowserClient(), updated, userId).catch((err) => {
+    try {
+      await upsertBusiness(createBrowserClient(), businesses[id], userId);
+      set({ saving: false });
+    } catch (err) {
       console.error('Failed to save business changes', err);
+      set({ businesses: previous, saving: false });
       useAppStore.getState().showToast('Could not save changes');
-    });
+      throw err;
+    }
   },
 
   getBusiness: (id) => get().businesses[id],
 }));
 
-/** Seed workspace order for stable display; user-created businesses follow. */
-const WORKSPACE_SEED_ORDER: BizId[] = ['personal', 'vento', 'limited', 'amvisa'];
-
 /**
- * DB-backed business list in stable display order (seeded first, then
- * user-created). Use this instead of the static `BUSINESSES` constant so
- * new businesses appear everywhere (sidebar, topbar, studio, settings).
+ * Stable display order: creation order is preserved by Object.keys insertion
+ * order from hydrate; sort alphabetically for consistency when needed.
  */
 export function orderedBusinessIds(businesses: Record<BizId, SeedBusiness>): BizId[] {
-  const ids = Object.keys(businesses);
-  return [
-    ...WORKSPACE_SEED_ORDER.filter((id) => ids.includes(id)),
-    ...ids.filter((id) => !WORKSPACE_SEED_ORDER.includes(id)).sort(),
-  ];
+  return Object.keys(businesses).sort((a, b) => {
+    const an = businesses[a]?.name ?? a;
+    const bn = businesses[b]?.name ?? b;
+    return an.localeCompare(bn);
+  });
 }

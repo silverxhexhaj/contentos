@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { SEED } from '@/lib/seed';
+import type { AiErrorResponse } from '@/lib/ai/types';
 import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
 import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
@@ -38,11 +38,9 @@ const VALID_KINDS = ['Image', 'Video', 'Product', 'Logo', 'Template', 'AI'];
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 function resolveBizOptions(businesses?: BizOption[]): BizOption[] {
-  const fromClient = (businesses ?? []).filter(
+  return (businesses ?? []).filter(
     (b): b is BizOption => !!b && typeof b.id === 'string' && !!b.id
   );
-  if (fromClient.length) return fromClient;
-  return Object.values(SEED.businesses).map((b) => ({ id: b.id, name: b.name, industry: b.industry }));
 }
 
 function isKnownBiz(id: string | undefined, options: BizOption[]): id is string {
@@ -54,16 +52,6 @@ function titleFromFilename(filename?: string): string {
   if (!filename) return 'Untitled asset';
   const base = filename.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim();
   return base ? base.charAt(0).toUpperCase() + base.slice(1) : 'Untitled asset';
-}
-
-function fallbackResponse(body: TagMediaRequest | undefined, options: BizOption[]): TagMediaResponse {
-  const isVideo = (body?.mediaType ?? '').startsWith('video/');
-  return {
-    kind: isVideo ? 'Video' : 'Image',
-    tag: 'asset',
-    title: titleFromFilename(body?.filename),
-    biz: isKnownBiz(body?.businessId, options) ? (body!.businessId as string) : options[0]?.id ?? 'vento',
-  };
 }
 
 function emitTagsTool(options: BizOption[]): Anthropic.Tool {
@@ -122,23 +110,19 @@ export async function POST(req: Request) {
   }
   const { supabase, user } = auth;
 
-  let body: TagMediaRequest | undefined;
-  let options: BizOption[] = resolveBizOptions();
-
   try {
-    body = (await req.json()) as TagMediaRequest;
-    options = resolveBizOptions(body.businesses);
+    const body = (await req.json()) as TagMediaRequest;
+    const options = resolveBizOptions(body.businesses);
+    if (!options.length) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
+    }
 
     const mediaType = body.mediaType ?? '';
-    const canUseVision =
-      hasAnthropicKey() &&
-      withinBudget() &&
-      (await withinUserDailyBudget(supabase, user.id)) &&
-      !!body.imageBase64 &&
-      SUPPORTED_IMAGE_TYPES.includes(mediaType);
-
-    if (!canUseVision) {
-      return NextResponse.json(fallbackResponse(body, options));
+    if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
+      return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
+    }
+    if (!body.imageBase64 || !SUPPORTED_IMAGE_TYPES.includes(mediaType)) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
     }
 
     const client = createClient();
@@ -169,29 +153,28 @@ export async function POST(req: Request) {
     });
 
     const cost = recordUsage('tag-media', model, response.usage);
-    await recordUserUsage(supabase, cost);
+    await recordUserUsage(supabase, cost, user.id);
 
     const toolUse = response.content.find(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
     );
     if (!toolUse) {
-      return NextResponse.json(fallbackResponse(body, options));
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
 
     const input = toolUse.input as Partial<TagMediaResponse> & Record<string, unknown>;
-    const fallback = fallbackResponse(body, options);
-
-    const kind =
-      typeof input.kind === 'string' && VALID_KINDS.includes(input.kind) ? input.kind : fallback.kind;
-    const tag =
-      typeof input.tag === 'string' && input.tag.trim() ? input.tag.trim().toLowerCase() : fallback.tag;
-    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : fallback.title;
-    const biz = isKnownBiz(typeof input.biz === 'string' ? input.biz : undefined, options)
-      ? (input.biz as string)
-      : fallback.biz;
+    const kind = typeof input.kind === 'string' ? input.kind : '';
+    const tag = typeof input.tag === 'string' ? input.tag.trim().toLowerCase() : '';
+    const title = typeof input.title === 'string' && input.title.trim()
+      ? input.title.trim()
+      : titleFromFilename(body.filename);
+    const biz = typeof input.biz === 'string' ? input.biz : undefined;
+    if (!VALID_KINDS.includes(kind) || !tag || !isKnownBiz(biz, options)) {
+      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
+    }
 
     return NextResponse.json({ kind, tag, title, biz } satisfies TagMediaResponse);
   } catch {
-    return NextResponse.json(fallbackResponse(body, options));
+    return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
   }
 }

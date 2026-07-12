@@ -34,13 +34,6 @@ export default function LoginPage() {
         if (signInError) throw signInError;
       }
 
-      // Best-effort: seed a demo workspace for brand-new accounts.
-      try {
-        await fetch("/api/seed", { method: "POST" });
-      } catch {
-        // non-fatal — seeding can be retried later
-      }
-
       router.push("/home");
       router.refresh();
     } catch (err) {
@@ -222,7 +215,7 @@ export default function LoginPage() {
             lineHeight: 1.5,
           }}
         >
-          New here? Create an account — a demo workspace with 4 brands is set up for you.
+          New here? Create an account to start adding your businesses and content.
         </div>
       </div>
     </div>

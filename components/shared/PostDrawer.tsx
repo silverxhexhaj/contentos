@@ -1,7 +1,6 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { SEED } from '@/lib/seed';
 import { decoratePost } from '@/lib/posts/decorate';
 import { addDays, dateFromKey, dateKeyFromDate } from '@/lib/posts/dates';
 import { useUiStore } from '@/lib/store/uiStore';
@@ -21,22 +20,22 @@ export default function PostDrawer() {
   const removePost = usePostsStore((s) => s.removePost);
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const showToast = useAppStore((s) => s.showToast);
+  const setActiveBusiness = useAppStore((s) => s.setActiveBusiness);
 
   const rawPost = drawerPostId ? posts.find((p) => p.id === drawerPostId) : undefined;
   const post = rawPost ? decoratePost(rawPost) : null;
 
   const open = Boolean(drawerPostId && post);
 
-  const generation = post ? SEED.generations[post.biz] : undefined;
-  // Prefer the post's own saved content; seed generations are only a fallback
-  // for demo posts that predate content persistence.
-  const captionPreview = post?.caption ?? generation?.short ?? generation?.cap ?? '';
+  const captionPreview = post?.caption ?? '';
 
   function handleEditInStudio() {
     if (!post) return;
-    const caption = post.caption ?? generation?.cap ?? '';
+    const caption = post.caption ?? '';
+    setActiveBusiness(post.biz);
     loadStudio({
       biz: post.biz,
+      editingPostId: post.id,
       plats: [post.pl],
       generated: true,
       generating: false,

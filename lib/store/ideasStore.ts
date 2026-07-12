@@ -8,10 +8,11 @@ type IdeasState = {
   ideas: SeedIdea[];
   hydrated: boolean;
   userId: string | null;
+  saving: boolean;
   hydrate: (ideas: SeedIdea[], userId: string) => void;
-  addIdea: (idea: SeedIdea) => void;
-  removeIdea: (id: string) => void;
-  updateIdea: (id: string, patch: Partial<SeedIdea>) => void;
+  addIdea: (idea: SeedIdea) => Promise<void>;
+  removeIdea: (id: string) => Promise<void>;
+  updateIdea: (id: string, patch: Partial<SeedIdea>) => Promise<void>;
 };
 
 function reportSaveError(err: unknown) {
@@ -23,35 +24,73 @@ export const useIdeasStore = create<IdeasState>((set, get) => ({
   ideas: [],
   hydrated: false,
   userId: null,
+  saving: false,
 
   hydrate: (ideas, userId) => set(() => ({ ideas, hydrated: true, userId })),
 
-  addIdea: (idea) => {
+  addIdea: async (idea) => {
     const newIdea: SeedIdea = { ...idea, id: idea.id || crypto.randomUUID() };
-    set((s) => ({ ideas: [newIdea, ...s.ideas] }));
+    const previous = get().ideas;
+    set((s) => ({ ideas: [newIdea, ...s.ideas], saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
-    upsertIdea(createBrowserClient(), newIdea, userId).catch(reportSaveError);
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertIdea(createBrowserClient(), newIdea, userId);
+      set({ saving: false });
+    } catch (err) {
+      set({ ideas: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  removeIdea: (id) => {
-    set((s) => ({ ideas: s.ideas.filter((i) => i.id !== id) }));
+  removeIdea: async (id) => {
+    const previous = get().ideas;
+    set((s) => ({ ideas: s.ideas.filter((i) => i.id !== id), saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
-    deleteIdea(createBrowserClient(), id).catch(reportSaveError);
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await deleteIdea(createBrowserClient(), id);
+      set({ saving: false });
+    } catch (err) {
+      set({ ideas: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  updateIdea: (id, patch) => {
+  updateIdea: async (id, patch) => {
+    const previous = get().ideas;
     set((s) => ({
       ideas: s.ideas.map((i) => (i.id === id ? { ...i, ...patch } : i)),
+      saving: true,
     }));
 
     const { userId, ideas } = get();
-    if (!userId) return;
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
     const merged = ideas.find((i) => i.id === id);
-    if (!merged) return;
-    upsertIdea(createBrowserClient(), merged, userId).catch(reportSaveError);
+    if (!merged) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertIdea(createBrowserClient(), merged, userId);
+      set({ saving: false });
+    } catch (err) {
+      set({ ideas: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 }));

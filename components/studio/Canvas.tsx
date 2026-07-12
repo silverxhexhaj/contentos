@@ -24,11 +24,10 @@ function EmptyState() {
   const setField = useStudioStore((s) => s.setField);
   const generate = useStudioStore((s) => s.generate);
 
-  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
-  const business = storeBiz ?? SEED.businesses[biz as BizId];
+  const business = useBusinessStore((s) => s.businesses[biz as BizId]);
   const examples = business?.prompts ?? [];
 
-  function useExample(text: string) {
+  function applyExample(text: string) {
     setField({ prompt: text });
     generate();
   }
@@ -58,7 +57,7 @@ function EmptyState() {
           <button
             key={t}
             type="button"
-            onClick={() => useExample(t)}
+            onClick={() => applyExample(t)}
             className="flex items-center gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--surface)] px-[13px] py-[9px] text-left text-[12px] text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[rgba(11,126,133,.4)] hover:text-[var(--ink)]"
           >
             <span className="text-[var(--accent)]">→</span>
@@ -73,8 +72,7 @@ function EmptyState() {
 function GeneratingState() {
   const biz = useStudioStore((s) => s.biz);
   const model = useStudioStore((s) => s.model);
-  const storeBiz = useBusinessStore((s) => s.businesses[biz as BizId]);
-  const business = storeBiz ?? SEED.businesses[biz as BizId];
+  const business = useBusinessStore((s) => s.businesses[biz as BizId]);
 
   return (
     <div className="flex animate-[fadeIn_.2s_ease] flex-col gap-3 pt-4">

@@ -4,19 +4,15 @@ import { createBrowserClient } from '@/lib/db/supabase';
 import { upsertMedia, deleteMedia } from '@/lib/db/queries';
 import { useAppStore } from '@/lib/store/appStore';
 
-/**
- * User-uploaded media assets (the DB-backed layer). The Media page renders
- * these alongside the static SEED.media demo placeholders. Uploads persist to
- * the `media` table + Storage bucket via the query helpers.
- */
 type MediaState = {
   media: SeedMedia[];
   hydrated: boolean;
   userId: string | null;
+  saving: boolean;
   hydrate: (media: SeedMedia[], userId: string) => void;
-  addMedia: (media: SeedMedia, extra?: { mime?: string; sizeBytes?: number }) => void;
-  updateMedia: (id: string, patch: Partial<SeedMedia>) => void;
-  removeMedia: (id: string) => void;
+  addMedia: (media: SeedMedia, extra?: { mime?: string; sizeBytes?: number }) => Promise<void>;
+  updateMedia: (id: string, patch: Partial<SeedMedia>) => Promise<void>;
+  removeMedia: (id: string) => Promise<void>;
 };
 
 function reportSaveError(err: unknown) {
@@ -28,39 +24,77 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   media: [],
   hydrated: false,
   userId: null,
+  saving: false,
 
   hydrate: (media, userId) => set(() => ({ media, hydrated: true, userId })),
 
-  addMedia: (media, extra) => {
-    set((s) => ({ media: [media, ...s.media] }));
+  addMedia: async (media, extra) => {
+    const previous = get().media;
+    set((s) => ({ media: [media, ...s.media], saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
-    upsertMedia(createBrowserClient(), media, userId, extra).catch(reportSaveError);
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertMedia(createBrowserClient(), media, userId, extra);
+      set({ saving: false });
+    } catch (err) {
+      set({ media: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  updateMedia: (id, patch) => {
+  updateMedia: async (id, patch) => {
+    const previous = get().media;
     set((s) => ({
       media: s.media.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      saving: true,
     }));
 
     const { userId, media } = get();
-    if (!userId) return;
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
     const merged = media.find((m) => m.id === id);
-    if (!merged) return;
-    upsertMedia(createBrowserClient(), merged, userId).catch(reportSaveError);
+    if (!merged) {
+      set({ saving: false });
+      return;
+    }
+    try {
+      await upsertMedia(createBrowserClient(), merged, userId);
+      set({ saving: false });
+    } catch (err) {
+      set({ media: previous, saving: false });
+      reportSaveError(err);
+      throw err;
+    }
   },
 
-  removeMedia: (id) => {
+  removeMedia: async (id) => {
     const target = get().media.find((m) => m.id === id);
-    set((s) => ({ media: s.media.filter((m) => m.id !== id) }));
+    const previous = get().media;
+    set((s) => ({ media: s.media.filter((m) => m.id !== id), saving: true }));
 
     const { userId } = get();
-    if (!userId) return;
+    if (!userId) {
+      set({ saving: false });
+      return;
+    }
     const client = createBrowserClient();
-    deleteMedia(client, id).catch(reportSaveError);
-    if (target?.storagePath) {
-      client.storage.from('media').remove([target.storagePath]).catch(reportSaveError);
+    try {
+      await deleteMedia(client, id);
+      if (target?.storagePath) {
+        await client.storage.from('media').remove([target.storagePath]);
+      }
+      set({ saving: false });
+    } catch (err) {
+      set({ media: previous, saving: false });
+      reportSaveError(err);
+      throw err;
     }
   },
 }));

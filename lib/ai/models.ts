@@ -20,8 +20,7 @@ export function resolveModel(uiLabel: string): string {
 
 /**
  * Whether an Anthropic API key is configured in the environment. Server
- * routes use this to decide between calling the real API and falling back
- * to canned seed data for local/demo use.
+ * routes use this to decide whether AI is available.
  */
 export function hasAnthropicKey(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY);
