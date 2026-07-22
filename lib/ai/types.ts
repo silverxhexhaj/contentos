@@ -89,6 +89,23 @@ export interface TransformResponse {
   hashtags?: string[];
 }
 
+/** Body for the Studio chat's freeform "Review with AI" endpoint. Isolated
+ *  from TransformRequest — this is conversational, not a fixed-kind edit. */
+export interface AssistantRequest {
+  businessId: string;
+  instruction: string;
+  caption: string;
+  hook?: string;
+  platform?: string;
+  language?: string;
+}
+
+export interface AssistantResponse {
+  reply: string;
+  /** Present only when the user's instruction implied a caption edit. */
+  caption?: string;
+}
+
 export interface GenerateImageRequest {
   businessId: string;
   brand?: SeedBusiness;

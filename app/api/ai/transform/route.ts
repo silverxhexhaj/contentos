@@ -12,23 +12,10 @@ import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
 import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
 import { formatGuidance } from '@/lib/ai/formatRules';
+import { brandVoiceBlock } from '@/lib/ai/assistantPrompt';
 import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
 import { createServiceClient } from '@/lib/db/supabase';
 import { openAIText } from '@/lib/ai/openai';
-
-function brandVoiceBlock(brand: NonNullable<TransformRequest['brand']>): string {
-  const lines = [`Brand: ${brand.name}.`];
-  if (brand.style) lines.push(`Voice: ${brand.style}`);
-  if (brand.tones?.length) lines.push(`Tones: ${brand.tones.join(', ')}`);
-  if (brand.kw?.length) lines.push(`Favor: ${brand.kw.join(', ')}`);
-  if (brand.avoid?.length) lines.push(`Never use: ${brand.avoid.join(', ')}`);
-  const examples = (brand.examples ?? []).filter((e) => e.trim()).slice(0, 2);
-  if (examples.length) {
-    lines.push('Voice examples (match rhythm, never copy):');
-    examples.forEach((ex, i) => lines.push(`--- ${i + 1} ---\n${ex.trim()}`));
-  }
-  return lines.join('\n');
-}
 
 function systemInstructionFor(
   kind: TransformKind,
