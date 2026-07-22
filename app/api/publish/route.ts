@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/requireUser';
 import { createServiceClient } from '@/lib/db/supabase';
-import { publishLinkedInPost } from '@/lib/publish/linkedin';
-import { decryptToken } from '@/lib/crypto/tokenCipher';
+import { publishToPlatform, type PublishJobResult } from '@/lib/publish/execute';
 
 // node:crypto (via decryptToken) — keep off the edge runtime.
 export const runtime = 'nodejs';
@@ -38,112 +37,29 @@ export async function POST(req: Request) {
     }
 
     const svc = createServiceClient();
-    const jobs: Array<{
-      platform: string;
-      status: string;
-      id?: string;
-      providerRef?: string;
-      error?: string;
-    }> = [];
+    const jobs: PublishJobResult[] = [];
     let liveCount = 0;
 
-    const caption = [body.caption, (body.hashtags || []).join(' ')].filter(Boolean).join('\n\n');
-
     for (const platform of body.platforms) {
-      const { data: account } = await svc
-        .from('platform_account')
-        .select('id, access_token_enc, handle, meta')
-        .eq('user_id', user.id)
-        .eq('biz', body.businessId)
-        .eq('platform', platform)
-        .maybeSingle();
+      const result = await publishToPlatform(svc, {
+        userId: user.id,
+        businessId: body.businessId,
+        platform,
+        postId: body.postId ?? '',
+        caption: body.caption,
+        hashtags: body.hashtags,
+        imageUrl: body.imageUrl,
+        hook: body.hook,
+        packageId: body.packageId,
+      });
 
-      if (!account?.access_token_enc) {
-        jobs.push({
-          platform,
-          status: 'export_only',
-          error: 'No connected account — use Export package',
-        });
-        continue;
+      jobs.push(result);
+      // 'published' (live LinkedIn adapter) and 'queued' (job accepted for a
+      // future adapter) both count as a live publish outcome — mirrors the
+      // pre-refactor loop, which incremented liveCount in both cases.
+      if (result.status === 'published' || result.status === 'queued') {
+        liveCount += 1;
       }
-
-      if (!body.postId) {
-        jobs.push({
-          platform,
-          status: 'export_only',
-          error: 'Save the package first so a post id exists for the publish job',
-        });
-        continue;
-      }
-
-      const { data: job, error } = await svc
-        .from('publish_job')
-        .insert({
-          user_id: user.id,
-          post_id: body.postId,
-          platform,
-          status: 'queued',
-          payload: {
-            packageId: body.packageId,
-            caption: body.caption,
-            hashtags: body.hashtags,
-            imageUrl: body.imageUrl,
-            hook: body.hook,
-            accountId: account.id,
-            handle: account.handle,
-          },
-        })
-        .select('id')
-        .maybeSingle();
-
-      if (error) {
-        jobs.push({ platform, status: 'export_only', error: error.message });
-        continue;
-      }
-
-      // One real adapter: LinkedIn UGC Posts
-      if (platform === 'li') {
-        const meta = (account.meta ?? {}) as { authorUrn?: string; externalId?: string };
-        const authorUrn = meta.authorUrn || meta.externalId || '';
-        const result = await publishLinkedInPost({
-          accessToken: decryptToken(account.access_token_enc),
-          authorUrn,
-          caption,
-          imageUrl: body.imageUrl,
-        });
-
-        await svc
-          .from('publish_job')
-          .update({
-            status: result.ok ? 'published' : 'failed',
-            provider_ref: result.providerRef ?? null,
-            error: result.error ?? null,
-            completed_at: new Date().toISOString(),
-          })
-          .eq('id', job?.id);
-
-        if (result.ok) {
-          liveCount += 1;
-          jobs.push({
-            platform,
-            status: 'published',
-            id: job?.id,
-            providerRef: result.providerRef,
-          });
-        } else {
-          jobs.push({
-            platform,
-            status: 'failed',
-            id: job?.id,
-            error: result.error,
-          });
-        }
-        continue;
-      }
-
-      // Other platforms: job queued for future adapters
-      liveCount += 1;
-      jobs.push({ platform, status: 'queued', id: job?.id });
     }
 
     if (liveCount === 0) {
