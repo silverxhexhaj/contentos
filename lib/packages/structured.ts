@@ -277,8 +277,12 @@ export function platformCharLimit(platform: PlatformId | string): number | null 
       return 3000;
     case 'ig':
       return 2200;
+    case 'tt':
+      return 2200;
     case 'fb':
-      return 5000;
+      return 63206;
+    case 'yt':
+      return 100;
     default:
       return null;
   }

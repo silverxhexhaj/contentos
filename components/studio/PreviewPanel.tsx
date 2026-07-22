@@ -7,12 +7,14 @@ import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
-import { Button, Modal } from '@/components/ui';
+import type { StoryFrame, VideoScript } from '@/lib/packages/types';
+import { Button, Modal, SegmentedTabs } from '@/components/ui';
 import { Instagram } from './previews/Instagram';
 import { LinkedIn } from './previews/LinkedIn';
 import { XPost } from './previews/XPost';
 import { Vertical } from './previews/Vertical';
 import { Facebook } from './previews/Facebook';
+import { PhoneFrame } from './previews/PhoneFrame';
 
 interface ScheduleSlot {
   key: string;
@@ -51,6 +53,134 @@ function buildScheduleSlots(): ScheduleSlot[] {
     },
   ];
 }
+
+/**
+ * Read-only "Script" view — the on-screen script for a video (`VideoScript`)
+ * or the ordered frame lines for a Story (`StoryFrame[]`). Video takes
+ * priority when both happen to be present. `dark` matches whichever chrome
+ * the caller is nesting this inside (PhoneFrame vs. the plain card style
+ * used by the feed previews).
+ */
+function renderScript(
+  video: VideoScript | null,
+  frames: StoryFrame[],
+  dark: boolean
+): React.ReactNode {
+  if (!video && frames.length === 0) return null;
+
+  const wrapStyle: React.CSSProperties = dark
+    ? {
+        width: 216,
+        height: 384,
+        overflowY: 'auto',
+        background: '#101013',
+        color: 'rgba(255,255,255,.92)',
+        padding: '30px 13px 22px',
+        fontFamily: "'Geist', sans-serif",
+        fontSize: 11,
+        lineHeight: 1.5,
+      }
+    : {
+        width: 282,
+        background: '#fff',
+        borderRadius: 14,
+        boxShadow: '0 2px 6px rgba(11,15,16,.06), 0 16px 40px rgba(11,15,16,.1)',
+        overflow: 'hidden',
+        padding: 16,
+        fontFamily: "'Geist', sans-serif",
+        color: '#0b0f10',
+        fontSize: 11.5,
+        lineHeight: 1.5,
+      };
+
+  const labelStyle: React.CSSProperties = {
+    fontSize: 9.5,
+    fontWeight: 700,
+    letterSpacing: '.06em',
+    textTransform: 'uppercase',
+    color: dark ? 'rgba(255,255,255,.5)' : '#647070',
+    marginBottom: 4,
+    marginTop: 12,
+  };
+
+  const bodyStyle: React.CSSProperties = {
+    fontSize: dark ? 11 : 11.5,
+    lineHeight: 1.5,
+  };
+
+  return (
+    <div style={wrapStyle}>
+      {video ? (
+        <>
+          {video.hook ? (
+            <>
+              <div style={{ ...labelStyle, marginTop: 0 }}>Hook</div>
+              <div style={bodyStyle}>{video.hook}</div>
+            </>
+          ) : null}
+          {video.valueBeats?.filter(Boolean).length ? (
+            <>
+              <div style={labelStyle}>Value beats</div>
+              <ol style={{ margin: 0, paddingLeft: 16, listStyleType: 'decimal', listStylePosition: 'outside' }}>
+                {video.valueBeats.filter(Boolean).map((beat, i) => (
+                  <li key={i} style={{ ...bodyStyle, marginBottom: 3 }}>
+                    {beat}
+                  </li>
+                ))}
+              </ol>
+            </>
+          ) : null}
+          {video.onScreenText?.filter(Boolean).length ? (
+            <>
+              <div style={labelStyle}>On-screen text</div>
+              <div style={bodyStyle}>{video.onScreenText.filter(Boolean).join(' · ')}</div>
+            </>
+          ) : null}
+          {video.shotList?.filter(Boolean).length ? (
+            <>
+              <div style={labelStyle}>Shot list</div>
+              <ul style={{ margin: 0, paddingLeft: 16, listStyleType: 'disc', listStylePosition: 'outside' }}>
+                {video.shotList.filter(Boolean).map((shot, i) => (
+                  <li key={i} style={{ ...bodyStyle, marginBottom: 3 }}>
+                    {shot}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {video.spokenScript ? (
+            <>
+              <div style={labelStyle}>Spoken script</div>
+              <div style={{ ...bodyStyle, whiteSpace: 'pre-wrap' }}>{video.spokenScript}</div>
+            </>
+          ) : null}
+        </>
+      ) : (
+        frames
+          .slice()
+          .sort((a, b) => a.index - b.index)
+          .map((f, i) => (
+            <div key={f.index ?? i} style={{ marginBottom: 12 }}>
+              <div style={{ ...labelStyle, marginTop: i === 0 ? 0 : 12 }}>Frame {i + 1}</div>
+              <div style={bodyStyle}>{f.text}</div>
+              {f.stickerHint ? (
+                <div
+                  style={{
+                    fontSize: 10,
+                    marginTop: 3,
+                    color: dark ? 'rgba(255,255,255,.55)' : '#0b7e85',
+                  }}
+                >
+                  ✦ {f.stickerHint}
+                </div>
+              ) : null}
+            </div>
+          ))
+      )}
+    </div>
+  );
+}
+
 export function PreviewPanel() {
   const biz = useStudioStore((s) => s.biz);
   const preview = useStudioStore((s) => s.preview);
@@ -62,6 +192,9 @@ export function PreviewPanel() {
   const imgUrl = useStudioStore((s) => s.imgUrl);
   const generated = useStudioStore((s) => s.generated);
   const plats = useStudioStore((s) => s.plats);
+  const format = useStudioStore((s) => s.format);
+  const video = useStudioStore((s) => s.video);
+  const frames = useStudioStore((s) => s.frames);
 
   const setPreview = useStudioStore((s) => s.setPreview);
   const saveDraft = useStudioStore((s) => s.saveDraft);
@@ -77,6 +210,7 @@ export function PreviewPanel() {
   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
   const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
   const [customDateTime, setCustomDateTime] = React.useState('');
+  const [previewTab, setPreviewTab] = React.useState<'caption' | 'script'>('caption');
   const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
 
   const business = useBusinessStore((s) => s.businesses[biz as BizId]);
@@ -160,10 +294,20 @@ export function PreviewPanel() {
     imgUrl: imgUrl || undefined,
   };
 
+  // Instagram Reels share the "in-app phone" look with TikTok/Shorts once the
+  // package format is a short video — the feed-style card is only for a
+  // regular IG feed post.
+  const isReel = preview === 'ig' && format === 'Short video';
+  const isPhoneFormat = preview === 'tt' || preview === 'yt' || isReel;
+
   let mockup: React.ReactNode = null;
   switch (preview) {
     case 'ig':
-      mockup = <Instagram {...previewProps} />;
+      mockup = isReel ? (
+        <Vertical {...previewProps} variant="ig" framed />
+      ) : (
+        <Instagram {...previewProps} />
+      );
       break;
     case 'li':
       mockup = <LinkedIn {...previewProps} />;
@@ -172,10 +316,10 @@ export function PreviewPanel() {
       mockup = <XPost {...previewProps} />;
       break;
     case 'tt':
-      mockup = <Vertical {...previewProps} variant="tt" />;
+      mockup = <Vertical {...previewProps} variant="tt" framed />;
       break;
     case 'yt':
-      mockup = <Vertical {...previewProps} variant="yt" />;
+      mockup = <Vertical {...previewProps} variant="yt" framed />;
       break;
     case 'fb':
       mockup = <Facebook {...previewProps} />;
@@ -183,6 +327,15 @@ export function PreviewPanel() {
     default:
       mockup = <Instagram {...previewProps} />;
   }
+
+  // Script/Caption toggle — only relevant when this package actually has a
+  // video script (Short video format) or ordered story frames (Story format).
+  const hasScript = Boolean(video) || frames.length > 0;
+  const activeTab: 'caption' | 'script' = hasScript ? previewTab : 'caption';
+  const scriptNode = activeTab === 'script' ? renderScript(video, frames, isPhoneFormat) : null;
+
+  const bodyContent = scriptNode ?? mockup;
+  const framedBody = isPhoneFormat ? <PhoneFrame>{bodyContent}</PhoneFrame> : bodyContent;
 
   const platsLabel = plats
     .map((k) => SEED.platforms.find((p) => p.id === k)?.name ?? k)
@@ -253,10 +406,21 @@ export function PreviewPanel() {
 
       {/* Body: mockup */}
       <div
-        className="flex flex-1 items-start justify-center overflow-auto"
-        style={{ background: '#eef2f2', padding: '18px 16px', minHeight: 0 }}
+        className="flex flex-1 flex-col items-center overflow-auto"
+        style={{ background: '#eef2f2', padding: '18px 16px', gap: 10, minHeight: 0 }}
       >
-        {mockup}
+        {hasScript ? (
+          <SegmentedTabs
+            options={[
+              { value: 'caption', label: 'Caption' },
+              { value: 'script', label: 'Script' },
+            ]}
+            value={activeTab}
+            onValueChange={(v) => setPreviewTab(v as 'caption' | 'script')}
+            className="shrink-0"
+          />
+        ) : null}
+        <div className="flex w-full justify-center">{framedBody}</div>
       </div>
 
       {/* Footer */}

@@ -2,12 +2,18 @@ import type { PreviewProps } from './types';
 import { imgAreaBg, truncate } from './types';
 
 export interface VerticalProps extends PreviewProps {
-  /** tt = TikTok ("For You"), yt = YouTube Shorts ("Shorts") */
-  variant: 'tt' | 'yt';
+  /** tt = TikTok ("For You"), yt = YouTube Shorts ("Shorts"), ig = Instagram Reels */
+  variant: 'tt' | 'yt' | 'ig';
+  /**
+   * When true, this preview is nested inside a `PhoneFrame` — drop its own
+   * floating card shadow/corners so the frame owns the outer device chrome
+   * (avoids a double bezel).
+   */
+  framed?: boolean;
 }
 
-export function Vertical({ business, caption, imgGen, imgUrl, variant }: VerticalProps) {
-  const topLabel = variant === 'yt' ? 'Shorts' : 'For You';
+export function Vertical({ business, caption, imgGen, imgUrl, variant, framed }: VerticalProps) {
+  const topLabel = variant === 'yt' ? 'Shorts' : variant === 'ig' ? 'Reels' : 'For You';
   const audioLine = variant === 'yt' ? `${business.name} · original` : `original sound — ${business.handle}`;
 
   return (
@@ -16,8 +22,8 @@ export function Vertical({ business, caption, imgGen, imgUrl, variant }: Vertica
         width: 216,
         height: 384,
         background: '#101013',
-        borderRadius: 18,
-        boxShadow: '0 2px 6px rgba(11,15,16,.1), 0 20px 48px rgba(11,15,16,.2)',
+        borderRadius: framed ? 0 : 18,
+        boxShadow: framed ? 'none' : '0 2px 6px rgba(11,15,16,.1), 0 20px 48px rgba(11,15,16,.2)',
         position: 'relative',
         overflow: 'hidden',
         fontFamily: "'Geist', sans-serif",
@@ -41,7 +47,7 @@ export function Vertical({ business, caption, imgGen, imgUrl, variant }: Vertica
       <div
         style={{
           position: 'absolute',
-          top: 10,
+          top: framed ? 26 : 10,
           left: 0,
           right: 0,
           textAlign: 'center',

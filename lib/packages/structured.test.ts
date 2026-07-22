@@ -42,6 +42,30 @@ describe('platformCharLimit', () => {
   it('enforces X limit', () => {
     expect(platformCharLimit('x')).toBe(280);
   });
+
+  it('enforces LinkedIn limit', () => {
+    expect(platformCharLimit('li')).toBe(3000);
+  });
+
+  it('enforces Instagram limit', () => {
+    expect(platformCharLimit('ig')).toBe(2200);
+  });
+
+  it('enforces TikTok limit', () => {
+    expect(platformCharLimit('tt')).toBe(2200);
+  });
+
+  it('enforces Facebook limit', () => {
+    expect(platformCharLimit('fb')).toBe(63206);
+  });
+
+  it('enforces YouTube Shorts title limit', () => {
+    expect(platformCharLimit('yt')).toBe(100);
+  });
+
+  it('returns null for an unknown platform', () => {
+    expect(platformCharLimit('unknown')).toBeNull();
+  });
 });
 
 describe('eval fixtures', () => {
