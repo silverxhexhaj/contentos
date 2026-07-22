@@ -138,14 +138,22 @@ export async function publishToPlatform(
     const result = await publishXPost({
       accessToken: decryptToken(account.access_token_enc),
       text: fullCaption,
+      imageUrl,
     });
+
+    // Media upload is best-effort: a dropped image is a non-fatal note on an
+    // otherwise-published job, not a failure (the tweet already went out).
+    const jobError =
+      result.ok && result.mediaAttached === false && result.mediaError
+        ? `note: image not attached — ${result.mediaError}`
+        : (result.error ?? null);
 
     await svc
       .from('publish_job')
       .update({
         status: result.ok ? 'published' : 'failed',
         provider_ref: result.providerRef ?? null,
-        error: result.error ?? null,
+        error: jobError,
         completed_at: new Date().toISOString(),
       })
       .eq('id', job?.id);

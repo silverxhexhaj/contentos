@@ -35,7 +35,11 @@ Register these callback URLs with each provider (they must match
 
 ## Scopes
 
-- **X:** `tweet.write tweet.read users.read offline.access` (PKCE, `plain` method).
+- **X:** `tweet.write tweet.read users.read offline.access media.write` (PKCE, `plain` method).
+  `media.write` is required to upload images for X posts. **Users who connected X before
+  this scope was added must disconnect and reconnect X** (Business Settings → Connections)
+  to obtain a token that can upload media — existing tokens without `media.write` will keep
+  posting text-only (image upload fails gracefully and the tweet still goes out).
 - **LinkedIn:** `w_member_social openid profile` (member URN resolved via
   `/v2/userinfo`).
 

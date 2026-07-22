@@ -29,7 +29,7 @@ const PROVIDERS: Record<OAuthProvider, ProviderSpec> = {
   x: {
     authorizeUrl: 'https://twitter.com/i/oauth2/authorize',
     tokenUrl: 'https://api.twitter.com/2/oauth2/token',
-    scopes: ['tweet.write', 'tweet.read', 'users.read', 'offline.access'],
+    scopes: ['tweet.write', 'tweet.read', 'users.read', 'offline.access', 'media.write'],
     clientIdEnv: 'X_CLIENT_ID',
     clientSecretEnv: 'X_CLIENT_SECRET',
     pkce: true,
