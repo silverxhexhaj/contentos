@@ -9,6 +9,7 @@ import type { BizId } from '@/lib/seed/types';
 import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
 import type { StoryFrame, VideoScript } from '@/lib/packages/types';
 import { Button, Modal, SegmentedTabs } from '@/components/ui';
+import { CarouselEditor } from '@/components/carousel/CarouselEditor';
 import { Instagram } from './previews/Instagram';
 import { LinkedIn } from './previews/LinkedIn';
 import { XPost } from './previews/XPost';
@@ -195,6 +196,7 @@ export function PreviewPanel() {
   const format = useStudioStore((s) => s.format);
   const video = useStudioStore((s) => s.video);
   const frames = useStudioStore((s) => s.frames);
+  const slides = useStudioStore((s) => s.slides);
 
   const setPreview = useStudioStore((s) => s.setPreview);
   const saveDraft = useStudioStore((s) => s.saveDraft);
@@ -211,6 +213,7 @@ export function PreviewPanel() {
   const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
   const [customDateTime, setCustomDateTime] = React.useState('');
   const [previewTab, setPreviewTab] = React.useState<'caption' | 'script'>('caption');
+  const [carouselOpen, setCarouselOpen] = React.useState(false);
   const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
 
   const business = useBusinessStore((s) => s.businesses[biz as BizId]);
@@ -442,6 +445,23 @@ export function PreviewPanel() {
           </button>
         </div>
 
+        {slides.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setCarouselOpen(true)}
+            className="text-center font-semibold transition-colors duration-150"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: 'var(--accent)',
+              border: '1px solid rgba(11,126,133,.4)',
+            }}
+          >
+            Edit carousel ({slides.length} slides)
+          </button>
+        ) : null}
+
         <div className="grid grid-cols-2 gap-[7px]">
           <button
             type="button"
@@ -639,6 +659,18 @@ export function PreviewPanel() {
           </div>
         </div>
       </Modal>
+
+      {/* Carousel editor */}
+      <CarouselEditor
+        open={carouselOpen}
+        onOpenChange={setCarouselOpen}
+        brand={{
+          name: business?.name || biz || 'Brand',
+          short: business?.short || biz || 'BR',
+          color: business?.color || '#0b7e85',
+          colors: business?.colors,
+        }}
+      />
     </div>
   );
 }

@@ -155,6 +155,9 @@ export interface StudioState {
   attachMedia: (media: SeedMedia) => void;
   removeAttachment: (index: number) => void;
   setSlide: (index: number, patch: Partial<CarouselSlide>) => void;
+  addSlide: () => void;
+  removeSlide: (index: number) => void;
+  moveSlide: (from: number, to: number) => void;
   loadStudio: (
     partial: Partial<Omit<StudioState, 'generate'>> & {
       generate?: boolean;
@@ -788,6 +791,38 @@ export const useStudioStore = create<StudioState>((set, getState) => ({
     set((s) => ({
       slides: s.slides.map((slide, i) => (i === index ? { ...slide, ...patch } : slide)),
     }));
+  },
+
+  addSlide: () => {
+    set((s) => ({
+      slides: [...s.slides, { index: s.slides.length, headline: '', body: '' }],
+    }));
+  },
+
+  removeSlide: (index) => {
+    set((s) => ({
+      slides: s.slides
+        .filter((_, i) => i !== index)
+        .map((slide, i) => ({ ...slide, index: i })),
+    }));
+  },
+
+  moveSlide: (from, to) => {
+    set((s) => {
+      if (
+        from === to ||
+        from < 0 ||
+        to < 0 ||
+        from >= s.slides.length ||
+        to >= s.slides.length
+      ) {
+        return s;
+      }
+      const next = [...s.slides];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return { slides: next.map((slide, i) => ({ ...slide, index: i })) };
+    });
   },
 
   ensureDurableImage: async () => {
