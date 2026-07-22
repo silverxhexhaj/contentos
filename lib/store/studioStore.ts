@@ -958,7 +958,14 @@ export const useStudioStore = create<StudioState>((set, getState) => ({
         message?: string;
       };
 
-      if (data.mode === 'live') {
+      // 'live' mode covers two honest-but-different outcomes: at least one
+      // platform actually published, or jobs are merely queued for a future
+      // adapter. Only the former should flip the post to 'published' — a
+      // queued-only outcome is still just scheduled/pending, nothing left
+      // the system yet (mirrors the cron path's semantics).
+      const actuallyPublished = data.jobs?.some((j) => j.status === 'published') ?? false;
+
+      if (actuallyPublished) {
         await persistPackageAndPosts(getState(), {
           status: 'published',
           day: dateKeyFromDate(now),
@@ -967,6 +974,19 @@ export const useStudioStore = create<StudioState>((set, getState) => ({
         });
         set({ clientFeedback: null });
         useAppStore.getState().showToast(data.message || 'Published');
+      } else if (data.mode === 'live') {
+        // Queued-only: at least one platform accepted a job, but nothing has
+        // actually published yet — keep the post as scheduled, not published.
+        await persistPackageAndPosts(getState(), {
+          status: 'scheduled',
+          day: dateKeyFromDate(now),
+          time: `${hh}:${mm}`,
+          feedback: undefined,
+        });
+        set({ clientFeedback: null });
+        useAppStore
+          .getState()
+          .showToast(data.message || 'Queued for publishing — not sent yet.');
       } else {
         set({ clientFeedback: null });
         useAppStore

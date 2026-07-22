@@ -10,6 +10,12 @@
 // the Supabase query path is integration-only.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isMissingTableError } from '@/lib/db/errors';
+
+// Re-exported for existing call sites (e.g. the billing webhook route) that
+// import this helper from here — the canonical definition now lives in
+// `lib/db/errors.ts`.
+export { isMissingTableError };
 
 export interface UsageSummary {
   plan: string;
@@ -17,15 +23,6 @@ export interface UsageSummary {
   spendUsd30d: number;
   requests30d: number;
   generations30d: number;
-}
-
-/** "Relation does not exist" — Postgres 42P01; PostgREST schema-cache misses. */
-export function isMissingTableError(error: { code?: string } | null): boolean {
-  return (
-    error?.code === '42P01' ||
-    error?.code === 'PGRST205' ||
-    error?.code === 'PGRST204'
-  );
 }
 
 /** ISO date (UTC) for `n` days ago — used for the 30-day windows. */

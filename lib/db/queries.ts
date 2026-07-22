@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isMissingColumnError } from "@/lib/db/errors";
 import type {
   Account,
   DbBusiness,
@@ -540,15 +541,6 @@ export async function getBusinessBySlug(
 // ---------------------------------------------------------------------------
 // Mutation helpers
 // ---------------------------------------------------------------------------
-
-/**
- * "Column does not exist" until migration 0005 is applied — surfaced as
- * Postgres 42703 on reads and PostgREST PGRST204 (schema-cache miss) on
- * inserts/upserts.
- */
-function isMissingColumnError(error: { code?: string } | null): boolean {
-  return error?.code === "42703" || error?.code === "PGRST204";
-}
 
 /** Insert or update a business (keyed by `user_id, slug`). */
 export async function upsertBusiness(

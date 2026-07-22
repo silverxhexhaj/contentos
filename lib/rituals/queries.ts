@@ -6,6 +6,7 @@
 // no-op + toast (writes), so the app never crashes on a fresh DB.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isMissingTableError } from '@/lib/db/errors';
 
 export interface RitualRecord {
   id: string;
@@ -61,15 +62,6 @@ export class MissingRitualTableError extends Error {
     super(message);
     this.name = 'MissingRitualTableError';
   }
-}
-
-/** "Relation does not exist" — Postgres 42P01; PostgREST schema-cache misses. */
-export function isMissingTableError(error: { code?: string } | null): boolean {
-  return (
-    error?.code === '42P01' ||
-    error?.code === 'PGRST205' ||
-    error?.code === 'PGRST204'
-  );
 }
 
 function mapRitual(row: RitualRow): RitualRecord {
