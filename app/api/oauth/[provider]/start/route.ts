@@ -2,10 +2,13 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/requireUser';
 import {
   buildAuthorizeUrl,
+  codeChallengeS256,
   configHint,
+  generateCodeVerifier,
   generateState,
   isOAuthProvider,
   oauthConfigured,
+  usesPkce,
 } from '@/lib/oauth/providers';
 
 // Uses node:crypto (via generateState) — keep off the edge runtime.
@@ -46,7 +49,6 @@ export async function GET(
   }
 
   const state = generateState();
-  const res = NextResponse.redirect(buildAuthorizeUrl(provider, state));
 
   const cookieOpts = {
     httpOnly: true,
@@ -55,8 +57,26 @@ export async function GET(
     path: '/',
     maxAge: STATE_MAX_AGE,
   };
+
+  // PKCE (X): mint an independent secret verifier, keep it in its own httpOnly
+  // cookie, and send only the S256 challenge in the authorize URL. `state`
+  // remains a pure CSRF token.
+  let codeChallenge: string | undefined;
+  let codeVerifier: string | undefined;
+  if (usesPkce(provider)) {
+    codeVerifier = generateCodeVerifier();
+    codeChallenge = codeChallengeS256(codeVerifier);
+  }
+
+  const res = NextResponse.redirect(
+    buildAuthorizeUrl(provider, state, codeChallenge)
+  );
+
   res.cookies.set(`oauth_state_${provider}`, state, cookieOpts);
   res.cookies.set(`oauth_biz_${provider}`, businessId, cookieOpts);
+  if (codeVerifier) {
+    res.cookies.set(`oauth_pkce_${provider}`, codeVerifier, cookieOpts);
+  }
 
   return res;
 }

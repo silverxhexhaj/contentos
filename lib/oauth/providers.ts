@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * OAuth provider config + pure URL builders for X and LinkedIn.
@@ -87,17 +87,37 @@ export function usesPkce(p: OAuthProvider): boolean {
   return PROVIDERS[p].pkce;
 }
 
-/** Random, URL-safe opaque state string (also reused as the PKCE verifier for X). */
+/** Random, URL-safe opaque state string used purely for CSRF protection. */
 export function generateState(): string {
   return randomBytes(24).toString('base64url');
 }
 
 /**
- * Build the provider authorize URL. For X (PKCE) the `state` doubles as the
- * `code_verifier`; we send it as a `plain` code_challenge so the callback can
- * verify using the state cookie it already holds.
+ * Generate an independent PKCE `code_verifier`: a high-entropy, URL-safe string
+ * (RFC 7636 requires 43-128 chars from the unreserved set). 32 random bytes →
+ * 43 base64url chars, comfortably within range. This is a secret held only in a
+ * server-side httpOnly cookie; it is never placed in the authorize URL.
  */
-export function buildAuthorizeUrl(p: OAuthProvider, state: string): string {
+export function generateCodeVerifier(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** PKCE S256 challenge: base64url(sha256(code_verifier)). */
+export function codeChallengeS256(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url');
+}
+
+/**
+ * Build the provider authorize URL. `state` is a pure CSRF token. For X (PKCE)
+ * the caller must supply the S256 `codeChallenge` derived from an independent,
+ * secret `code_verifier` (see {@link generateCodeVerifier}); only the challenge
+ * — never the verifier — is placed in the URL.
+ */
+export function buildAuthorizeUrl(
+  p: OAuthProvider,
+  state: string,
+  codeChallenge?: string
+): string {
   const spec = PROVIDERS[p];
   const params = new URLSearchParams({
     response_type: 'code',
@@ -108,9 +128,12 @@ export function buildAuthorizeUrl(p: OAuthProvider, state: string): string {
   });
 
   if (spec.pkce) {
-    // `plain` method: code_challenge == code_verifier == state.
-    params.set('code_challenge', state);
-    params.set('code_challenge_method', 'plain');
+    if (!codeChallenge) {
+      throw new Error(`buildAuthorizeUrl: ${p} requires a PKCE code_challenge`);
+    }
+    // S256: send the hashed challenge; the raw verifier stays server-side.
+    params.set('code_challenge', codeChallenge);
+    params.set('code_challenge_method', 'S256');
   }
 
   return `${spec.authorizeUrl}?${params.toString()}`;

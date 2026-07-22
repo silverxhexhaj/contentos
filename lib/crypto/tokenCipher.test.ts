@@ -61,6 +61,19 @@ describe('tokenCipher', () => {
       const legacy = 'legacy-plaintext-token-no-prefix';
       expect(decryptToken(legacy)).toBe(legacy);
     });
+
+    it('throws when decrypting under a different key', async () => {
+      const { encryptToken, decryptToken } = await import('./tokenCipher');
+      const stored = encryptToken('secret-under-key-A');
+
+      // Swap in an independent 32-byte key; readKey() reads env per call, so the
+      // GCM auth tag no longer verifies and decryption must fail.
+      const otherKey = randomBytes(32).toString('base64');
+      expect(otherKey).not.toBe(KEY_B64);
+      process.env.TOKEN_ENC_KEY = otherKey;
+
+      expect(() => decryptToken(stored)).toThrow();
+    });
   });
 
   describe('with TOKEN_ENC_KEY unset', () => {

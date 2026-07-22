@@ -73,11 +73,14 @@ export async function GET(
     const jar = await cookies();
     const savedState = jar.get(`oauth_state_${provider}`)?.value;
     const businessId = jar.get(`oauth_biz_${provider}`)?.value;
+    // PKCE (X): the independent secret verifier lives in its own cookie.
+    const codeVerifier = jar.get(`oauth_pkce_${provider}`)?.value;
 
     // Clear the one-time cookies regardless of outcome.
     const clearCookies = (res: NextResponse) => {
       res.cookies.delete(`oauth_state_${provider}`);
       res.cookies.delete(`oauth_biz_${provider}`);
+      res.cookies.delete(`oauth_pkce_${provider}`);
       return res;
     };
 
@@ -87,8 +90,25 @@ export async function GET(
     if (!businessId) {
       return clearCookies(errorRedirect);
     }
+    // PKCE providers must have their verifier cookie present.
+    if (usesPkce(provider) && !codeVerifier) {
+      return clearCookies(errorRedirect);
+    }
 
-    const token = await exchangeCode(provider, code, savedState);
+    const svc = createServiceClient();
+
+    // Verify the business belongs to the authenticated user before writing.
+    const { data: ownedBiz, error: bizErr } = await svc
+      .from('business')
+      .select('slug')
+      .eq('user_id', auth.user.id)
+      .eq('slug', businessId)
+      .maybeSingle();
+    if (bizErr || !ownedBiz) {
+      return clearCookies(errorRedirect);
+    }
+
+    const token = await exchangeCode(provider, code, codeVerifier);
     if (!token.access_token) {
       return clearCookies(errorRedirect);
     }
@@ -98,7 +118,6 @@ export async function GET(
         ? await fetchLinkedInAuthorUrn(token.access_token)
         : null;
 
-    const svc = createServiceClient();
     const { error } = await upsertPlatformAccount(svc, {
       userId: auth.user.id,
       businessId,
@@ -132,7 +151,7 @@ export async function GET(
 async function exchangeCode(
   provider: OAuthProvider,
   code: string,
-  verifier: string
+  verifier: string | undefined
 ): Promise<TokenResponse> {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -142,8 +161,8 @@ async function exchangeCode(
     client_secret: clientSecret(provider) ?? '',
   });
 
-  if (usesPkce(provider)) {
-    // `plain` PKCE: verifier == the state we issued at /start.
+  if (usesPkce(provider) && verifier) {
+    // S256 PKCE: send the independent secret verifier from the pkce cookie.
     body.set('code_verifier', verifier);
   }
 

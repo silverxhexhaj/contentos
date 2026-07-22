@@ -82,10 +82,13 @@ describe('oauth/providers', () => {
     expect(scope).toContain('profile');
   });
 
-  it('buildAuthorizeUrl (x) contains client id, redirect_uri, scopes, state, PKCE', async () => {
+  it('buildAuthorizeUrl (x) contains client id, redirect_uri, scopes, state, S256 PKCE', async () => {
     configureAll();
-    const { buildAuthorizeUrl } = await import('./providers');
-    const url = new URL(buildAuthorizeUrl('x', 'state-xyz'));
+    const { buildAuthorizeUrl, generateCodeVerifier, codeChallengeS256 } =
+      await import('./providers');
+    const verifier = generateCodeVerifier();
+    const challenge = codeChallengeS256(verifier);
+    const url = new URL(buildAuthorizeUrl('x', 'state-xyz', challenge));
     expect(url.origin + url.pathname).toBe('https://twitter.com/i/oauth2/authorize');
     expect(url.searchParams.get('client_id')).toBe('x-client-123');
     expect(url.searchParams.get('redirect_uri')).toBe(
@@ -95,9 +98,40 @@ describe('oauth/providers', () => {
     const scope = url.searchParams.get('scope') ?? '';
     expect(scope).toContain('tweet.write');
     expect(scope).toContain('offline.access');
-    // X uses PKCE; challenge params must be present.
-    expect(url.searchParams.get('code_challenge')).toBeTruthy();
-    expect(url.searchParams.get('code_challenge_method')).toBe('plain');
+    // X uses PKCE with S256 (not plain).
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    // The challenge must be the S256 hash, NOT the raw state or verifier.
+    expect(url.searchParams.get('code_challenge')).toBe(challenge);
+    expect(url.searchParams.get('code_challenge')).not.toBe('state-xyz');
+    expect(url.searchParams.get('code_challenge')).not.toBe(verifier);
+  });
+
+  it('buildAuthorizeUrl (x) throws without a code_challenge', async () => {
+    configureAll();
+    const { buildAuthorizeUrl } = await import('./providers');
+    expect(() => buildAuthorizeUrl('x', 'state-xyz')).toThrow();
+  });
+
+  it('generateCodeVerifier returns a URL-safe 43-128 char string', async () => {
+    const { generateCodeVerifier } = await import('./providers');
+    const v = generateCodeVerifier();
+    expect(v).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(v.length).toBeGreaterThanOrEqual(43);
+    expect(v.length).toBeLessThanOrEqual(128);
+    expect(generateCodeVerifier()).not.toBe(v);
+  });
+
+  it('codeChallengeS256 matches base64url(sha256(verifier))', async () => {
+    const { createHash } = await import('node:crypto');
+    const { codeChallengeS256 } = await import('./providers');
+    // Known RFC 7636 Appendix B verifier → challenge vector.
+    const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+    const expected = createHash('sha256').update(verifier).digest('base64url');
+    expect(codeChallengeS256(verifier)).toBe(expected);
+    // RFC 7636 documents this exact challenge for the vector above.
+    expect(codeChallengeS256(verifier)).toBe(
+      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+    );
   });
 
   it('tokenEndpoint returns the provider token URLs', async () => {
