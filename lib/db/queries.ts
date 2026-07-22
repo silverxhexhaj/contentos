@@ -684,6 +684,35 @@ export async function deleteMedia(client: SupabaseClient, id: string): Promise<v
 }
 
 /**
+ * Upload raw bytes to the `media` bucket under the user's folder and return
+ * the object path + public URL. Path is `<userId>/<mediaId>.<ext>`, with the
+ * extension derived from `contentType` (e.g. `image/png` -> `png`, falling
+ * back to `bin`). Used by server routes that have base64/bytes rather than a
+ * `File` (browser-only) — e.g. persisting AI-generated images.
+ */
+export async function uploadMediaBytes(
+  client: SupabaseClient,
+  bytes: Uint8Array,
+  contentType: string,
+  userId: string,
+  mediaId: string
+): Promise<{ storagePath: string; url: string }> {
+  const extFromType = contentType.includes("/") ? contentType.split("/").pop() : undefined;
+  const ext = (extFromType || "bin").toLowerCase();
+  const storagePath = `${userId}/${mediaId}.${ext}`;
+
+  const { error } = await client.storage.from("media").upload(storagePath, bytes, {
+    cacheControl: "3600",
+    upsert: true,
+    contentType,
+  });
+  if (error) throw error;
+
+  const { data } = client.storage.from("media").getPublicUrl(storagePath);
+  return { storagePath, url: data.publicUrl };
+}
+
+/**
  * Upload a file to the `media` bucket under the user's folder and return the
  * object path + public URL. Path is `<userId>/<mediaId>.<ext>`.
  */

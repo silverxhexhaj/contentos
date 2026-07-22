@@ -11,6 +11,8 @@ type MediaState = {
   saving: boolean;
   hydrate: (media: SeedMedia[], userId: string) => void;
   addMedia: (media: SeedMedia, extra?: { mime?: string; sizeBytes?: number }) => Promise<void>;
+  /** Prepend to local state only — no DB write. For media the server already persisted. */
+  addLocal: (media: SeedMedia) => void;
   updateMedia: (id: string, patch: Partial<SeedMedia>) => Promise<void>;
   removeMedia: (id: string) => Promise<void>;
 };
@@ -45,6 +47,10 @@ export const useMediaStore = create<MediaState>((set, get) => ({
       reportSaveError(err);
       throw err;
     }
+  },
+
+  addLocal: (media) => {
+    set((s) => ({ media: [media, ...s.media] }));
   },
 
   updateMedia: async (id, patch) => {

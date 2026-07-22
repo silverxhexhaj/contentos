@@ -139,6 +139,10 @@ export interface GenerateImageResponse {
   concept?: string;
   promptUsed?: string;
   provider?: 'gemini' | 'openai';
+  /** Present when the server persisted the primary image to the media store. */
+  mediaId?: string;
+  url?: string;
+  storagePath?: string;
 }
 
 export interface GenerateImageErrorResponse {

@@ -418,11 +418,40 @@ async function persistGeneratedImage(
   const userId = useMediaStore.getState().userId;
   if (!userId) return undefined;
 
+  const biz = getBusiness(businessId);
+
+  // The generate-image route persists the primary image itself, using the
+  // request-scoped Supabase client so RLS's auth.uid() check always matches
+  // (unlike a browser client, whose session can be stale/desynced). When the
+  // server already saved it, mirror the row into local state only — do not
+  // re-upload from the browser or re-insert into the media table.
+  if (data.url) {
+    const media: SeedMedia = {
+      id: data.mediaId ?? `img${Date.now()}`,
+      biz: (businessId as BizId) ?? '',
+      kind: 'AI',
+      title: `AI image — ${biz?.name ?? businessId}`,
+      tag: 'generated',
+      url: data.url,
+      storagePath: data.storagePath,
+    };
+    useMediaStore.getState().addLocal(media);
+    useStudioStore.setState((s) => ({
+      imgUrl: s.imgGen ? media.url! : s.imgUrl,
+      variants: s.variants.map((v) => ({
+        ...v,
+        imageUrl: v.platform === s.preview ? media.url! : v.imageUrl || media.url!,
+      })),
+    }));
+    return media.url;
+  }
+
+  // Fallback (older server response without a persisted URL, or the
+  // server-side persistence failed): upload from the browser as before.
   genImageCounter += 1;
   const id = `img${Date.now()}${genImageCounter}`;
   const ext = data.mimeType.split('/')[1] || 'png';
   const file = base64ToFile(data.imageBase64, data.mimeType, `${id}.${ext}`);
-  const biz = getBusiness(businessId);
 
   try {
     useStudioStore.setState({ imgPersisting: true });

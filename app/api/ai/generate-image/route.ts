@@ -4,9 +4,10 @@ import { generateBrandImage } from '@/lib/ai/image';
 import { hasImageProvider } from '@/lib/ai/models';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
-import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
+import { getBusinessBySlug, businessRowToApp, uploadMediaBytes, upsertMedia } from '@/lib/db/queries';
 import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
 import { createServiceClient } from '@/lib/db/supabase';
+import type { BizId, SeedMedia } from '@/lib/seed/types';
 
 export async function POST(req: Request) {
   const auth = await requireUser();
@@ -82,6 +83,48 @@ export async function POST(req: Request) {
       }
     }
 
+    let mediaId: string | undefined;
+    let persistedUrl: string | undefined;
+    let storagePath: string | undefined;
+
+    try {
+      mediaId = 'img' + Date.now();
+      const bytes = Buffer.from(result.primary.base64, 'base64');
+      const uploaded = await uploadMediaBytes(
+        supabase,
+        bytes,
+        result.primary.mimeType,
+        user.id,
+        mediaId
+      );
+      persistedUrl = uploaded.url;
+      storagePath = uploaded.storagePath;
+
+      const media: SeedMedia = {
+        id: mediaId,
+        biz: (body.businessId as BizId) ?? '',
+        kind: 'AI',
+        title: `AI image — ${brand?.name ?? body.businessId ?? 'brand'}`,
+        tag: 'generated',
+        url: persistedUrl,
+        storagePath,
+      };
+      await upsertMedia(supabase, media, user.id, {
+        mime: result.primary.mimeType,
+        sizeBytes: bytes.byteLength,
+      });
+    } catch (persistErr) {
+      // Never fail the generation because of a storage hiccup — the caller
+      // still gets the base64 image for preview, just without a durable URL.
+      console.warn(
+        '[ai:generate-image] server-side persistence failed, returning base64 only',
+        persistErr instanceof Error ? persistErr.message : String(persistErr)
+      );
+      mediaId = undefined;
+      persistedUrl = undefined;
+      storagePath = undefined;
+    }
+
     return NextResponse.json({
       imageBase64: result.primary.base64,
       mimeType: result.primary.mimeType,
@@ -93,6 +136,9 @@ export async function POST(req: Request) {
         mimeType: v.mimeType,
         concept: v.concept,
       })),
+      mediaId,
+      url: persistedUrl,
+      storagePath,
     } satisfies GenerateImageResponse);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
