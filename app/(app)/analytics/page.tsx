@@ -9,6 +9,9 @@ import { decoratePost } from '@/lib/posts/decorate';
 import { Card, Eyebrow, SegmentedTabs, Chip } from '@/components/ui';
 import { TopPosts } from '@/components/analytics/TopPosts';
 import { ByBusinessTable } from '@/components/analytics/ByBusinessTable';
+import { MilestonesGrid } from '@/components/analytics/MilestonesGrid';
+import { parseFollowers } from '@/lib/milestones';
+import type { MilestoneStats } from '@/lib/milestones';
 
 const RANGE_OPTIONS = [
   { value: '7d', label: '7D' },
@@ -50,6 +53,26 @@ export default function AnalyticsPage() {
         .map(decoratePost),
     [scopedPublished]
   );
+
+  const postsInScope = useMemo(() => {
+    return posts.filter((p) => aggregate || !scopeId || p.biz === scopeId);
+  }, [posts, aggregate, scopeId]);
+
+  const milestoneStats: MilestoneStats = useMemo(() => {
+    const scopedBizIds = aggregate ? orderedBusinessIds(businesses) : scopeId ? [scopeId] : [];
+    const followersSum = scopedBizIds.reduce((sum, id) => {
+      const raw = businesses[id]?.followers;
+      return sum + (raw ? parseFollowers(raw) : 0);
+    }, 0);
+
+    return {
+      postsPublished: scopedPublished.length,
+      postsTotal: postsInScope.length,
+      brands: aggregate ? scopedBizIds.length : scopeId ? 1 : 0,
+      approvals: postsInScope.filter((p) => p.status === 'approved').length,
+      followers: followersSum > 0 ? followersSum : undefined,
+    };
+  }, [aggregate, scopeId, businesses, scopedPublished, postsInScope]);
 
   const publishedCount = scopedPublished.length;
   const withReach = scopedPublished.filter((p) => p.reach).length;
@@ -161,6 +184,13 @@ export default function AnalyticsPage() {
           )}
         </div>
       )}
+
+      <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
+        <Eyebrow>Milestones</Eyebrow>
+        <div style={{ marginTop: 10 }}>
+          <MilestonesGrid stats={milestoneStats} />
+        </div>
+      </Card>
     </div>
   );
 }
