@@ -132,6 +132,7 @@ export default function BrandSettingsEditor() {
           <VoiceExamplesCard bizId={setBiz} />
           <StandingInstructionsCard bizId={setBiz} />
           <BrandContextCard bizId={setBiz} />
+          <PostingScheduleCard bizId={setBiz} />
           <AudienceCard bizId={setBiz} />
         </div>
 
@@ -678,6 +679,46 @@ function AutosaveAreaWithLimit({
       rows={rows}
       style={textFieldStyle()}
     />
+  );
+}
+
+function PostingScheduleCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const slots = biz.postingSlots ?? [];
+  const setSlot = (idx: number, value: string) =>
+    updateBusiness(bizId, { postingSlots: slots.map((t, i) => (i === idx ? value : t)) });
+
+  return (
+    <Card>
+      <Eyebrow style={{ display: 'block', marginBottom: 6 }}>Posting schedule</Eyebrow>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Preferred posting times — shown as open slots on the calendar and used by &ldquo;Add to
+        queue&rdquo;. Empty = default 8:00 / 12:00 / 17:00.
+      </div>
+      {slots.map((time, idx) => (
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+          <input
+            type="time"
+            value={time}
+            onChange={(e) => setSlot(idx, e.target.value)}
+            style={{ ...smallInput, flex: 1 }}
+          />
+          <button
+            onClick={() => updateBusiness(bizId, { postingSlots: slots.filter((_, i) => i !== idx) })}
+            aria-label={`Remove posting time ${idx + 1}`}
+            style={removeBtn}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button onClick={() => updateBusiness(bizId, { postingSlots: [...slots, '09:00'] })} style={addBtn}>
+        + Add time
+      </button>
+    </Card>
   );
 }
 

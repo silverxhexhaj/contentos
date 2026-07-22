@@ -7,10 +7,12 @@ export function UnscheduledSidebar({
   posts,
   onOpenPost,
   onNewDraft,
+  onQueue,
 }: {
   posts: DecoratedPost[];
   onOpenPost: (id: string) => void;
   onNewDraft: () => void;
+  onQueue: (id: string) => void;
 }) {
   return (
     <div
@@ -50,7 +52,30 @@ export function UnscheduledSidebar({
           </div>
         ) : (
           posts.map((p) => (
-            <PostCard key={p.id} post={p} wasUnscheduled onClick={() => onOpenPost(p.id)} />
+            <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <PostCard post={p} wasUnscheduled onClick={() => onOpenPost(p.id)} />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQueue(p.id);
+                }}
+                className="transition-colors duration-150"
+                style={{
+                  border: '1px dashed var(--border-strong)',
+                  borderRadius: 'var(--radius-input)',
+                  padding: '5px 8px',
+                  textAlign: 'center',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  color: 'var(--ink-muted)',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                }}
+              >
+                Add to queue
+              </button>
+            </div>
           ))
         )}
       </div>

@@ -2,7 +2,8 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import type { DecoratedPost } from '@/lib/posts/decorate';
-import { addDays, dateKeyFromDate, weekdayShort } from '@/lib/posts/dates';
+import { addDays, dateKeyFromDate, formatSlotLabel, weekdayShort } from '@/lib/posts/dates';
+import { openSlotsForDay } from '@/lib/posts/slots';
 import PostCard from './PostCard';
 
 const BEST = ['09:30', '11:00', '12:30', '09:00', '18:00', '11:30', '17:00'];
@@ -15,7 +16,9 @@ function DayColumn({
   showBest,
   isToday,
   posts,
+  openSlots,
   onOpenPost,
+  onSlotClick,
 }: {
   dateKey: number;
   label: string;
@@ -24,7 +27,9 @@ function DayColumn({
   showBest: boolean;
   isToday: boolean;
   posts: DecoratedPost[];
+  openSlots: string[];
   onOpenPost: (id: string) => void;
+  onSlotClick: (dateKey: number, time: string) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `day-${dateKey}`, data: { day: dateKey } });
 
@@ -69,6 +74,25 @@ function DayColumn({
       {posts.map((p) => (
         <PostCard key={p.id} post={p} wasUnscheduled={false} onClick={() => onOpenPost(p.id)} />
       ))}
+      {openSlots.map((time) => (
+        <button
+          key={time}
+          type="button"
+          onClick={() => onSlotClick(dateKey, time)}
+          style={{
+            fontSize: 9.5,
+            color: 'var(--ink-muted)',
+            border: '1px dashed var(--border-strong)',
+            borderRadius: 8,
+            padding: '5px 8px',
+            background: 'transparent',
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          {formatSlotLabel(time)} · Open
+        </button>
+      ))}
     </div>
   );
 }
@@ -77,12 +101,16 @@ export function WeekView({
   weekStart,
   postsByDay,
   best,
+  slots,
   onOpenPost,
+  onSlotClick,
 }: {
   weekStart: Date;
   postsByDay: Map<number, DecoratedPost[]>;
   best: boolean;
+  slots: string[];
   onOpenPost: (id: string) => void;
+  onSlotClick: (dateKey: number, time: string) => void;
 }) {
   const todayKey = dateKeyFromDate(new Date());
   const days = Array.from({ length: 7 }, (_, i) => {
@@ -106,19 +134,25 @@ export function WeekView({
         overflow: 'hidden',
       }}
     >
-      {days.map((day) => (
-        <DayColumn
-          key={day.dateKey}
-          dateKey={day.dateKey}
-          label={day.label}
-          dayNum={day.dayNum}
-          best={day.best}
-          showBest={best}
-          isToday={day.dateKey === todayKey}
-          posts={postsByDay.get(day.dateKey) ?? []}
-          onOpenPost={onOpenPost}
-        />
-      ))}
+      {days.map((day) => {
+        const dayPosts = postsByDay.get(day.dateKey) ?? [];
+        const occupiedTimes = new Set(dayPosts.map((p) => p.time));
+        return (
+          <DayColumn
+            key={day.dateKey}
+            dateKey={day.dateKey}
+            label={day.label}
+            dayNum={day.dayNum}
+            best={day.best}
+            showBest={best}
+            isToday={day.dateKey === todayKey}
+            posts={dayPosts}
+            openSlots={openSlotsForDay(slots, occupiedTimes)}
+            onOpenPost={onOpenPost}
+            onSlotClick={onSlotClick}
+          />
+        );
+      })}
     </div>
   );
 }

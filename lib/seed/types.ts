@@ -206,6 +206,8 @@ export interface SeedBrandSettings {
   instructions?: string[];
   /** Free-text "everything the AI should know about this brand", max 50000 chars. */
   contextNotes?: string;
+  /** Preferred posting times, "HH:MM" 24h, sorted. */
+  postingSlots?: string[];
   /** Brand logo public URL for visual grounding. */
   logoUrl?: string;
   /** Visual production kit. */

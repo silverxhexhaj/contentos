@@ -15,7 +15,7 @@ import { useUiStore } from '@/lib/store/uiStore';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore } from '@/lib/store/businessStore';
-import { useActiveBusinessId, useScopedPosts } from '@/lib/store/tenancy';
+import { useActiveBusiness, useActiveBusinessId, useScopedPosts } from '@/lib/store/tenancy';
 import { decoratePost, type DecoratedPost } from '@/lib/posts/decorate';
 import {
   addDays,
@@ -23,11 +23,13 @@ import {
   dateKeyFromDate,
   formatDateLabel,
   formatMonthLabel,
+  formatSlotLabel,
   formatWeekRangeLabel,
   parseDateKey,
   sameYearMonth,
   startOfWeekMonday,
 } from '@/lib/posts/dates';
+import { effectiveSlots, nextOpenSlot } from '@/lib/posts/slots';
 import type { PlatformId, SeedPost, StatusId } from '@/lib/seed/types';
 import type { PlannedPost, PlanWeekResponse } from '@/app/api/ai/plan-week/route';
 import CalendarHeader, { type CalView } from '@/components/calendar/CalendarHeader';
@@ -56,8 +58,13 @@ export default function CalendarPage() {
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const showToast = useAppStore((s) => s.showToast);
   const activeBusinessId = useActiveBusinessId();
+  const activeBusiness = useActiveBusiness();
   const brandName = useBusinessStore((s) =>
     activeBusinessId ? s.businesses[activeBusinessId]?.name || 'Brand' : 'Brand'
+  );
+  const slots = useMemo(
+    () => effectiveSlots(activeBusiness?.postingSlots),
+    [activeBusiness?.postingSlots]
   );
 
   const now = new Date();
@@ -144,14 +151,52 @@ export default function CalendarPage() {
     else setWeekStart((w) => addDays(w, 7));
   };
 
-  const newPost = (dateKey?: number) => {
+  const newPost = (dateKey?: number, time?: string) => {
     if (!activeBusinessId) {
       showToast('Create a business first');
       return;
     }
     loadStudio({ biz: activeBusinessId });
-    if (dateKey) showToast(`New post for ${formatDateLabel(dateKey)} — describe it and generate`);
+    if (dateKey) {
+      const when = time ? `${formatDateLabel(dateKey)} at ${formatSlotLabel(time)}` : formatDateLabel(dateKey);
+      showToast(`New post for ${when} — describe it and generate`);
+    }
     router.push('/create');
+  };
+
+  const onSlotClick = (dateKey: number, time: string) => newPost(dateKey, time);
+
+  const queuePost = async (postId: string) => {
+    if (!activeBusinessId || !activeBusiness) {
+      showToast('Select a business first');
+      return;
+    }
+
+    const occupiedByDay = new Map<number, Set<string>>();
+    for (const p of posts) {
+      if (!ON_CAL.includes(p.status)) continue;
+      const key = dateKeyFromDate(dateFromKey(p.day));
+      const set = occupiedByDay.get(key) ?? new Set<string>();
+      set.add(p.time);
+      occupiedByDay.set(key, set);
+    }
+
+    const slot = nextOpenSlot(slots, occupiedByDay, dateKeyFromDate(new Date()));
+    if (!slot) {
+      showToast('No open slots in the next 30 days — add posting times in Brand Settings');
+      return;
+    }
+
+    try {
+      await updatePost(postId, { day: slot.day, time: slot.time, status: 'scheduled' });
+      showToast(`Queued for ${formatDateLabel(slot.day)} at ${formatSlotLabel(slot.time)}`);
+      const slotDate = dateFromKey(slot.day);
+      setWeekStart(startOfWeekMonday(slotDate));
+      setCursor({ year: slotDate.getFullYear(), month: slotDate.getMonth() + 1 });
+      setView('week');
+    } catch {
+      showToast('Could not queue this post — try again');
+    }
   };
 
   const planWeek = async () => {
@@ -335,11 +380,18 @@ export default function CalendarPage() {
                 weekStart={weekStart}
                 postsByDay={weekByDay}
                 best={best}
+                slots={slots}
                 onOpenPost={openDrawer}
+                onSlotClick={onSlotClick}
               />
             )}
           </div>
-          <UnscheduledSidebar posts={unsched} onOpenPost={openDrawer} onNewDraft={() => newPost()} />
+          <UnscheduledSidebar
+            posts={unsched}
+            onOpenPost={openDrawer}
+            onNewDraft={() => newPost()}
+            onQueue={(id) => void queuePost(id)}
+          />
         </div>
       </DndContext>
 

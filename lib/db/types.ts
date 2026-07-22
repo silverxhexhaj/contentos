@@ -119,6 +119,8 @@ export interface DbBusiness {
   instructions: string[];
   /** Free-text "everything the AI should know about this brand". */
   contextNotes: string | null;
+  /** Preferred posting times, "HH:MM" 24h. */
+  postingSlots: string[];
 
   createdAt: string;
   updatedAt: string;

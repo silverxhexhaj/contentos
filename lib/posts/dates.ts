@@ -102,3 +102,12 @@ export function sameYearMonth(key: number, year: number, month: number): boolean
 export function weekdayShort(d: Date): string {
   return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
 }
+
+/** Formats a 24h "HH:MM" posting-slot time as 12h with am/pm, e.g. "8:00 AM". */
+export function formatSlotLabel(time: string): string {
+  const [hStr, mStr] = time.split(':');
+  const h = Number(hStr);
+  const period = h < 12 ? 'AM' : 'PM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${mStr} ${period}`;
+}
