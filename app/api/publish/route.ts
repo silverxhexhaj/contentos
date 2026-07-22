@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/requireUser';
 import { createServiceClient } from '@/lib/db/supabase';
 import { publishLinkedInPost } from '@/lib/publish/linkedin';
+import { decryptToken } from '@/lib/crypto/tokenCipher';
+
+// node:crypto (via decryptToken) — keep off the edge runtime.
+export const runtime = 'nodejs';
 
 /**
  * Publish adapter entrypoint.
@@ -102,7 +106,7 @@ export async function POST(req: Request) {
         const meta = (account.meta ?? {}) as { authorUrn?: string; externalId?: string };
         const authorUrn = meta.authorUrn || meta.externalId || '';
         const result = await publishLinkedInPost({
-          accessToken: account.access_token_enc,
+          accessToken: decryptToken(account.access_token_enc),
           authorUrn,
           caption,
           imageUrl: body.imageUrl,

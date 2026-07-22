@@ -484,11 +484,28 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
               </div>
             );
           })}
+          <div style={{ display: 'flex', gap: 8, padding: '11px 16px 4px', flexWrap: 'wrap' }}>
+            <a
+              href={`/api/oauth/x/start?businessId=${encodeURIComponent(bizId)}`}
+              style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', textDecoration: 'none', padding: '6px 12px', border: '1px solid var(--border)', borderRadius: 8 }}
+            >
+              Connect X
+            </a>
+            <a
+              href={`/api/oauth/linkedin/start?businessId=${encodeURIComponent(bizId)}`}
+              style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', textDecoration: 'none', padding: '6px 12px', border: '1px solid var(--border)', borderRadius: 8 }}
+            >
+              Connect LinkedIn
+            </a>
+          </div>
+          <div style={{ padding: '2px 16px', fontSize: 10, color: 'var(--ink-muted)' }}>
+            OAuth is available once the provider keys are configured; until then these return “unavailable”.
+          </div>
           <div
             onClick={async () => {
               const handle = window.prompt('LinkedIn handle (display only)', biz.handle || '');
               if (handle == null) return;
-              const token = window.prompt('LinkedIn access token (stored encrypted at rest via DB)');
+              const token = window.prompt('LinkedIn access token (encrypted at rest when TOKEN_ENC_KEY is set; stored as plain: in dev)');
               if (!token?.trim()) {
                 showToast('Token required for live LinkedIn publishing');
                 return;
@@ -522,7 +539,7 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
             }}
             style={{ padding: '11px 16px', fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer' }}
           >
-            + Connect LinkedIn (live publish)
+            + Connect LinkedIn manually (paste token — fallback)
           </div>
           <div style={{ padding: '0 16px 12px', fontSize: 10.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
             Other platforms stay export-only until their adapters ship. Use Export package for ZIP handoff anytime.

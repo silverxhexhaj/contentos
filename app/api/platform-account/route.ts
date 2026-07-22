@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/requireUser';
 import { createServiceClient } from '@/lib/db/supabase';
+import { upsertPlatformAccount } from '@/lib/platform/upsertPlatformAccount';
+
+// node:crypto (via encryptToken) — keep off the edge runtime.
+export const runtime = 'nodejs';
 
 /**
  * Connect a platform account for live publishing.
@@ -36,24 +40,14 @@ export async function POST(req: Request) {
     }
 
     const svc = createServiceClient();
-    const { data, error } = await svc
-      .from('platform_account')
-      .upsert(
-        {
-          user_id: auth.user.id,
-          biz: body.businessId,
-          platform,
-          handle: body.handle || null,
-          access_token_enc: body.accessToken.trim(),
-          meta: {
-            authorUrn: body.authorUrn || null,
-            connectedAt: new Date().toISOString(),
-          },
-        },
-        { onConflict: 'user_id,biz,platform' }
-      )
-      .select('id, platform, handle')
-      .single();
+    const { data, error } = await upsertPlatformAccount(svc, {
+      userId: auth.user.id,
+      businessId: body.businessId,
+      platform,
+      handle: body.handle || null,
+      accessToken: body.accessToken,
+      authorUrn: body.authorUrn || null,
+    });
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
