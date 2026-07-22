@@ -8,6 +8,8 @@ export type Status =
   | 'draft'
   | 'progress'
   | 'ready'
+  | 'approval'
+  | 'approved'
   | 'scheduled'
   | 'published'
   | 'failed';
@@ -17,6 +19,8 @@ export const STATUS_LABELS: Record<Status, string> = {
   draft: 'Draft',
   progress: 'In progress',
   ready: 'Ready',
+  approval: 'Pending approval',
+  approved: 'Approved',
   scheduled: 'Scheduled',
   published: 'Published',
   failed: 'Failed',
@@ -27,6 +31,7 @@ export interface StatusPillProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 export function StatusPill({ status, className, style, ...rest }: StatusPillProps) {
+  const safe = STATUS_LABELS[status] ? status : 'draft';
   return (
     <span
       className={cn('inline-flex items-center whitespace-nowrap', className || null)}
@@ -35,13 +40,13 @@ export function StatusPill({ status, className, style, ...rest }: StatusPillProp
         padding: '3px 9px',
         fontSize: '10.5px',
         fontWeight: 600,
-        background: `var(--status-${status}-bg)`,
-        color: `var(--status-${status}-c)`,
+        background: `var(--status-${safe}-bg)`,
+        color: `var(--status-${safe}-c)`,
         ...style,
       }}
       {...rest}
     >
-      {STATUS_LABELS[status]}
+      {STATUS_LABELS[safe]}
     </span>
   );
 }

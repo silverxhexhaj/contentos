@@ -1,21 +1,25 @@
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/db/supabase';
 import { getBusinessByShareToken } from '@/lib/db/queries';
+import { insertReviewEvent } from '@/lib/packages/queries';
 
 /**
  * Public client-review decision endpoint (no auth — the unguessable share
- * token in the URL is the credential). The client taps Approve or Request
- * changes on /review/<token>; this updates the post's status.
- *
- * Uses the service-role client (RLS bypassed), so every update is explicitly
- * scoped to the token's business owner + slug and to posts currently in the
- * review cycle.
+ * token in the URL is the credential). Supports per-target comments
+ * (copy / image / slide / package) via review_event.
  */
 
 interface DecisionBody {
   postId: string;
   action: 'approve' | 'changes';
   feedback?: string;
+  packageId?: string;
+  /** Granular targets from the review UI */
+  comments?: Array<{
+    targetKind: 'copy' | 'image' | 'slide' | 'package' | 'post';
+    targetId?: string;
+    comment: string;
+  }>;
 }
 
 export async function POST(
@@ -51,12 +55,46 @@ export async function POST(
       .eq('user_id', business.userId)
       .eq('biz', business.slug)
       .in('status', ['approval', 'approved'])
-      .select('id')
+      .select('id, package_id')
       .maybeSingle();
 
     if (error) throw error;
     if (!data) {
       return NextResponse.json({ error: 'Post not found' }, { status: 404 });
+    }
+
+    const packageId =
+      body.packageId ||
+      (data as { package_id?: string | null }).package_id ||
+      null;
+
+    try {
+      await insertReviewEvent(svc, {
+        userId: business.userId,
+        biz: business.slug,
+        packageId,
+        postId: body.postId,
+        targetKind: 'post',
+        targetId: body.postId,
+        action: body.action,
+        comment: body.feedback?.slice(0, 2000) || null,
+      });
+
+      for (const c of body.comments ?? []) {
+        if (!c.comment?.trim()) continue;
+        await insertReviewEvent(svc, {
+          userId: business.userId,
+          biz: business.slug,
+          packageId,
+          postId: body.postId,
+          targetKind: c.targetKind,
+          targetId: c.targetId ?? null,
+          action: 'comment',
+          comment: c.comment.slice(0, 2000),
+        });
+      }
+    } catch (err) {
+      console.warn('[review] review_event insert skipped', err);
     }
 
     return NextResponse.json({ ok: true, status: patch.status });

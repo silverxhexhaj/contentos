@@ -23,6 +23,8 @@ const PRICE_PER_MTOK: Record<string, { input: number; output: number }> = {
   'claude-opus-4-8': { input: 5, output: 25 },
   'claude-sonnet-5': { input: 3, output: 15 },
   'claude-haiku-4-5-20251001': { input: 1, output: 5 },
+  'gpt-5.4': { input: 2.5, output: 15 },
+  'gpt-4.1': { input: 2, output: 8 },
 };
 
 const DEFAULT_PRICE = { input: 3, output: 15 };
@@ -48,11 +50,23 @@ export function createClient(): Anthropic {
   });
 }
 
-export function estimateCostUsd(model: string, usage: Anthropic.Usage | undefined): number {
+export function estimateCostUsd(
+  model: string,
+  usage:
+    | { input_tokens?: number; output_tokens?: number }
+    | { prompt_tokens?: number; completion_tokens?: number }
+    | undefined
+): number {
   if (!usage) return 0;
   const price = PRICE_PER_MTOK[model] ?? DEFAULT_PRICE;
-  const inputTokens = usage.input_tokens ?? 0;
-  const outputTokens = usage.output_tokens ?? 0;
+  const inputTokens =
+    'input_tokens' in usage
+      ? (usage.input_tokens ?? 0)
+      : ((usage as { prompt_tokens?: number }).prompt_tokens ?? 0);
+  const outputTokens =
+    'output_tokens' in usage
+      ? (usage.output_tokens ?? 0)
+      : ((usage as { completion_tokens?: number }).completion_tokens ?? 0);
   return (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
 }
 
@@ -70,12 +84,36 @@ export function withinBudget(): boolean {
 /** Record a completed call's usage: accumulate spend, log a one-line summary,
  *  and return the estimated cost so callers can also apply it to a per-user
  *  ledger (see lib/ai/budget.ts). */
-export function recordUsage(route: string, model: string, usage: Anthropic.Usage | undefined): number {
+export function recordUsage(
+  route: string,
+  model: string,
+  usage: Anthropic.Usage | undefined
+): number {
+  return recordTokenUsage(route, model, usage);
+}
+
+/** Provider-neutral usage recorder (Anthropic or OpenAI token shapes). */
+export function recordTokenUsage(
+  route: string,
+  model: string,
+  usage:
+    | { input_tokens?: number; output_tokens?: number }
+    | { prompt_tokens?: number; completion_tokens?: number }
+    | undefined
+): number {
   const cost = estimateCostUsd(model, usage);
   spentUsd += cost;
   const limit = budgetLimitUsd();
+  const input =
+    usage && 'input_tokens' in usage
+      ? (usage.input_tokens ?? 0)
+      : ((usage as { prompt_tokens?: number } | undefined)?.prompt_tokens ?? 0);
+  const output =
+    usage && 'output_tokens' in usage
+      ? (usage.output_tokens ?? 0)
+      : ((usage as { completion_tokens?: number } | undefined)?.completion_tokens ?? 0);
   console.info(
-    `[ai:${route}] model=${model} in=${usage?.input_tokens ?? 0} out=${usage?.output_tokens ?? 0} ` +
+    `[ai:${route}] model=${model} in=${input} out=${output} ` +
       `cost=$${cost.toFixed(4)} total=$${spentUsd.toFixed(4)}${limit !== null ? `/${limit}` : ''}`
   );
   return cost;

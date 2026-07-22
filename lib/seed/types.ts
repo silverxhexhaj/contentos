@@ -87,6 +87,10 @@ export interface SeedPost {
   imageUrl?: string;
   /** Client feedback left on the review page when changes were requested. */
   feedback?: string;
+  /** Parent content package id when this post is a package projection. */
+  packageId?: string;
+  /** Content item id within the package. */
+  packageItemId?: string;
 }
 
 // ---- SKILLS ----
@@ -198,6 +202,15 @@ export interface SeedBrandSettings {
    * the user enables client approval for this business.
    */
   shareToken?: string;
+  /** Brand logo public URL for visual grounding. */
+  logoUrl?: string;
+  /** Visual production kit. */
+  visualKit?: {
+    photographyStyle?: string;
+    artDirection?: string;
+    bannedPatterns?: string[];
+    referenceMediaIds?: string[];
+  };
 }
 
 // Business merged with its full brand context (used by businesses.ts)

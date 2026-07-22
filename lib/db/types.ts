@@ -113,6 +113,8 @@ export interface DbBusiness {
   examplePosts: string[];
   /** Public token for the client review link; null until approval is enabled. */
   shareToken: string | null;
+  logoUrl: string | null;
+  visualKit: Record<string, unknown>;
 
   createdAt: string;
   updatedAt: string;
@@ -143,6 +145,8 @@ export interface DbPost {
   reach: string | null;
   /** Client feedback from the review page (set when changes are requested). */
   feedback: string | null;
+  packageId: string | null;
+  packageItemId: string | null;
 
   createdAt: string;
   updatedAt: string;

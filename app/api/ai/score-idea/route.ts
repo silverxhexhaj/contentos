@@ -107,7 +107,7 @@ export async function POST(req: Request) {
     }
 
     const client = createClient();
-    const model = resolveModel('Claude Sonnet 4.5');
+    const model = resolveModel('Claude Sonnet 4.5').modelId;
 
     const response = await client.messages.create({
       model,

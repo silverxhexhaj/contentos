@@ -485,10 +485,47 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
             );
           })}
           <div
-            onClick={() => showToast('Connect another account — coming soon')}
+            onClick={async () => {
+              const handle = window.prompt('LinkedIn handle (display only)', biz.handle || '');
+              if (handle == null) return;
+              const token = window.prompt('LinkedIn access token (stored encrypted at rest via DB)');
+              if (!token?.trim()) {
+                showToast('Token required for live LinkedIn publishing');
+                return;
+              }
+              const urn = window.prompt('Author URN (urn:li:person:… or urn:li:organization:…)');
+              if (!urn?.startsWith('urn:li:')) {
+                showToast('Valid LinkedIn URN required');
+                return;
+              }
+              try {
+                const res = await fetch('/api/platform-account', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    businessId: bizId,
+                    platform: 'li',
+                    handle: handle.trim() || undefined,
+                    accessToken: token.trim(),
+                    authorUrn: urn.trim(),
+                  }),
+                });
+                const data = (await res.json()) as { ok?: boolean; error?: string };
+                if (!res.ok || !data.ok) {
+                  showToast(data.error || 'Could not connect LinkedIn');
+                  return;
+                }
+                showToast('LinkedIn connected — Publish now will post live when enabled');
+              } catch {
+                showToast('Could not connect LinkedIn');
+              }
+            }}
             style={{ padding: '11px 16px', fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer' }}
           >
-            + Connect another account
+            + Connect LinkedIn (live publish)
+          </div>
+          <div style={{ padding: '0 16px 12px', fontSize: 10.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+            Other platforms stay export-only until their adapters ship. Use Export package for ZIP handoff anytime.
           </div>
         </Card>
       )}

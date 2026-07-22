@@ -1,37 +1,63 @@
-// Shared AI request/response contract for the Create Studio.
+// Shared AI request/response contract for the Create Studio + content packages.
 
 import type { SeedBusiness } from '@/lib/seed/types';
+import type {
+  CarouselSlide,
+  PlatformVariant,
+  StoryFrame,
+  ThreadPost,
+  VideoScript,
+} from '@/lib/packages/types';
 
 export interface GenerateRequest {
   prompt: string;
   businessId: string;
-  /** Optional edited brand context (e.g. from Brand Settings); overrides the seed lookup when present. */
+  /** Optional edited brand context; server prefers DB brand when available. */
   brand?: SeedBusiness;
-  format: string; // 'Social post' | 'Carousel' | 'Story' | 'Short video' | 'LinkedIn post' | 'X thread'
-  platforms: string[]; // ids: 'ig'|'li'|'x'|'tt'|'fb'|'yt'
+  format: string;
+  platforms: string[];
   tone: string;
-  language: string; // 'SQ' | 'EN' | 'SQ + EN'
+  language: string;
   ctaStyle: string;
-  length: string; // 'Short' | 'Medium' | 'Long'
+  length: string;
   objective: string;
   audience: string;
-  creativity: number; // 0-100
-  model: string; // UI label, e.g. 'Claude Sonnet 4.5'
+  creativity: number;
+  model: string;
   useProducts: boolean;
   usePillars: boolean;
   useOffers: boolean;
+  /** Optional skill name that shapes the generation instructions. */
+  skill?: string | null;
+  /** Prior client feedback to address in this revision. */
+  clientFeedback?: string | null;
+  /** Attached media URLs / reference notes for grounding. */
+  attachments?: Array<{ kind: string; url?: string; note?: string }>;
+  /** Existing package id when regenerating. */
+  packageId?: string | null;
 }
 
+/** Legacy flat shape — still returned for backwards-compatible clients. */
 export interface GenerateResponse {
-  hooks: string[]; // exactly 3
+  hooks: string[];
   captions: { v1: string; v2: string; v3: string };
   hashtags: string[];
   cta: string;
+  altText?: string;
+  visualDirection?: string;
+  slides?: CarouselSlide[];
+  frames?: StoryFrame[];
+  thread?: ThreadPost[];
+  video?: VideoScript;
+  variants?: PlatformVariant[];
+  /** Persisted package id when the server saved a package. */
+  packageId?: string;
+  generationRunId?: string;
 }
 
-/** Truthful error returned when an AI route cannot produce a model result. */
 export interface AiErrorResponse {
   error: 'unavailable' | 'failed';
+  message?: string;
 }
 
 export type TransformKind =
@@ -41,61 +67,75 @@ export type TransformKind =
   | 'bold'
   | 'translate'
   | 'improveCta'
-  | 'hashtags';
+  | 'hashtags'
+  | 'adaptPlatform'
+  | 'regenHook';
 
 export interface TransformRequest {
   caption: string;
   kind: TransformKind;
   businessId: string;
   language: string;
+  /** Target platform when kind is adaptPlatform. */
+  platform?: string;
+  hook?: string;
+  format?: string;
+  brand?: SeedBusiness;
 }
 
 export interface TransformResponse {
   caption: string;
+  hook?: string;
+  hashtags?: string[];
 }
 
 export interface GenerateImageRequest {
   businessId: string;
   brand?: SeedBusiness;
-  ratio: string; // '1:1' | '4:5' | '9:16'
+  ratio: string;
   hook?: string;
   caption?: string;
   prompt?: string;
   format?: string;
+  /** Optional user art-direction override. */
+  imageBrief?: string;
+  /** Reference image URLs (product, logo, mood). */
+  referenceUrls?: string[];
+  /** How many variants to return (1–4). */
+  variantCount?: number;
+  packageId?: string | null;
+  /** Image provider: `gemini` or `openai` (gpt-image-1). */
+  provider?: 'gemini' | 'openai' | null;
+}
+
+export interface ImageVariant {
+  imageBase64: string;
+  mimeType: string;
+  concept?: string;
 }
 
 export interface GenerateImageResponse {
-  /** Base64-encoded image data (no data: prefix). */
   imageBase64: string;
   mimeType: string;
+  /** Additional variants when requested. */
+  variants?: ImageVariant[];
+  concept?: string;
+  promptUsed?: string;
+  provider?: 'gemini' | 'openai';
 }
 
 export interface GenerateImageErrorResponse {
-  /**
-   * 'unavailable' — no key / daily budget spent.
-   * 'quota' — provider quota/billing limit (e.g. Gemini free tier has no image quota).
-   * 'failed' — any other generation error.
-   */
   error: 'unavailable' | 'quota' | 'failed';
+  message?: string;
 }
-
-// ---- Smart brand autofill (Brand Settings + new-business setup) ----
 
 export interface BrandAutofillRequest {
   name: string;
   industry: string;
-  /** Business website — fetched server-side to ground the profile when present. */
   website?: string;
-  /** Optional free-text the user typed about the business. */
   description?: string;
 }
 
-/**
- * AI-drafted brand profile. A subset of `SeedBrandSettings` (short-key shape)
- * the model fills so the result can be merged straight into a business via
- * `updateBusiness`. `accounts` is intentionally excluded — that's connected,
- * not inferred.
- */
 export interface BrandProfileDraft {
   summary: string;
   mission: string;
@@ -111,15 +151,12 @@ export interface BrandProfileDraft {
   prompts: string[];
   pillars: { n: string; pct: number }[];
   offers: { n: string; d: string; s: string }[];
+  photographyStyle?: string;
+  artDirection?: string;
 }
 
 export interface BrandAutofillResponse {
   profile: BrandProfileDraft;
-  /** True when the draft was grounded in fetched website content. */
   sourced: boolean;
-  /**
-   * 'unavailable' — no API key or the daily/monthly budget is spent; the UI
-   * keeps manual entry. 'failed' — the model call errored.
-   */
   error?: 'unavailable' | 'failed';
 }

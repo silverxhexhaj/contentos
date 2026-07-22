@@ -65,6 +65,8 @@ interface BusinessRow {
   accounts: Account[];
   example_posts: string[];
   share_token: string | null;
+  logo_url: string | null;
+  visual_kit: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
@@ -88,6 +90,8 @@ interface PostRow {
   er: string | null;
   reach: string | null;
   feedback: string | null;
+  package_id: string | null;
+  package_item_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -152,6 +156,8 @@ function mapBusiness(row: BusinessRow): DbBusiness {
     accounts: row.accounts ?? [],
     examplePosts: row.example_posts ?? [],
     shareToken: row.share_token,
+    logoUrl: row.logo_url,
+    visualKit: row.visual_kit ?? {},
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -177,6 +183,8 @@ function mapPost(row: PostRow): DbPost {
     er: row.er,
     reach: row.reach,
     feedback: row.feedback,
+    packageId: row.package_id ?? null,
+    packageItemId: row.package_item_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -256,6 +264,8 @@ export function businessRowToApp(row: DbBusiness): SeedBusiness {
     })),
     examples: row.examplePosts,
     shareToken: row.shareToken ?? undefined,
+    logoUrl: row.logoUrl ?? undefined,
+    visualKit: (row.visualKit as SeedBusiness['visualKit']) ?? undefined,
   };
 }
 
@@ -295,6 +305,8 @@ export function appBusinessToRow(
     })),
     example_posts: biz.examples ?? [],
     share_token: biz.shareToken ?? null,
+    logo_url: biz.logoUrl ?? null,
+    visual_kit: biz.visualKit ?? {},
   };
 }
 
@@ -318,6 +330,8 @@ export function postRowToApp(row: DbPost): SeedPost {
     cta: row.cta ?? undefined,
     imageUrl: row.imageUrl ?? undefined,
     feedback: row.feedback ?? undefined,
+    packageId: row.packageId ?? undefined,
+    packageItemId: row.packageItemId ?? undefined,
   };
 }
 
@@ -345,6 +359,8 @@ export function appPostToRow(
     er: post.er,
     reach: post.reach,
     feedback: post.feedback ?? null,
+    package_id: post.packageId ?? null,
+    package_item_id: post.packageItemId ?? null,
   };
 }
 
@@ -540,9 +556,15 @@ export async function upsertBusiness(
   // migration is applied).
   if (isMissingColumnError(error)) {
     console.warn(
-      "Supabase migration 0005_examples_review.sql not applied yet — saving without example_posts/share_token."
+      "Supabase migration pending — saving business without newer brand columns."
     );
-    const { example_posts: _examples, share_token: _token, ...legacyRow } = row;
+    const {
+      example_posts: _examples,
+      share_token: _token,
+      logo_url: _logo,
+      visual_kit: _kit,
+      ...legacyRow
+    } = row;
     ({ data, error } = await client
       .from("business")
       .upsert(legacyRow, { onConflict: "user_id,slug" })
@@ -570,9 +592,14 @@ export async function upsertPost(
   // Pre-0005 schema fallback (see upsertBusiness).
   if (isMissingColumnError(error)) {
     console.warn(
-      "Supabase migration 0005_examples_review.sql not applied yet — saving post without feedback."
+      "Supabase migration pending — saving post without newer package columns."
     );
-    const { feedback: _feedback, ...legacyRow } = row;
+    const {
+      feedback: _feedback,
+      package_id: _pkg,
+      package_item_id: _item,
+      ...legacyRow
+    } = row;
     ({ data, error } = await client
       .from("post")
       .upsert(legacyRow, { onConflict: "id" })

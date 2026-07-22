@@ -1,19 +1,20 @@
 import type { GenerateRequest } from '@/lib/ai/types';
 import { formatGuidance } from '@/lib/ai/formatRules';
+import {
+  formatNeedsFrames,
+  formatNeedsSlides,
+  formatNeedsThread,
+  formatNeedsVideo,
+} from '@/lib/packages/structured';
 
 function languageInstruction(language: string): string {
   const lang = (language || '').trim();
-  if (lang === 'SQ') {
-    return 'LANGUAGE: Write entirely in Albanian (SQ).';
-  }
-  if (lang === 'EN') {
-    return 'LANGUAGE: Write entirely in English (EN).';
-  }
+  if (lang === 'SQ') return 'LANGUAGE: Write entirely in Albanian (SQ).';
+  if (lang === 'EN') return 'LANGUAGE: Write entirely in English (EN).';
   if (lang === 'SQ + EN' || lang.toLowerCase() === 'sq + en') {
     return 'LANGUAGE: Write Albanian-first, and weave in one natural English moment (a phrase or line) — do not fully translate, just a deliberate bilingual touch.';
   }
-  // Fallback: treat unrecognized values as a literal instruction.
-  return lang ? `LANGUAGE: ${lang}.` : 'LANGUAGE: Write in the brand\'s default language.';
+  return lang ? `LANGUAGE: ${lang}.` : "LANGUAGE: Write in the brand's default language.";
 }
 
 function creativityInstruction(creativity: number): string {
@@ -27,10 +28,6 @@ function creativityInstruction(creativity: number): string {
   return 'CREATIVITY: High — take real swings. Unexpected angles, bold openings, pattern breaks. Still on-brand, never generic.';
 }
 
-/**
- * Proven hook psychologies. The three hooks must come from three DIFFERENT
- * frameworks so they are genuinely distinct angles, not rewordings.
- */
 const HOOK_FRAMEWORKS =
   'HOOK FRAMEWORKS (pick 3 DIFFERENT ones — one per hook):\n' +
   '- Curiosity gap: open a loop the reader must resolve ("The one step everyone skips…").\n' +
@@ -40,9 +37,103 @@ const HOOK_FRAMEWORKS =
   '- Direct value / listicle: promise a concrete payoff ("3 steps to a better morning brew.").\n' +
   '- Pain-point mirror: name the exact frustration in the reader\'s words ("Still waiting 15 minutes for the iron to heat up?").';
 
+/** Skill-specific instruction overlays keyed by skill name. */
+export function skillInstruction(skill?: string | null): string | null {
+  if (!skill?.trim()) return null;
+  const name = skill.trim().toLowerCase();
+  const map: Record<string, string> = {
+    'viral hook writer':
+      'SKILL FOCUS — Viral Hook Writer: prioritize scroll-stopping first lines. Hooks must be specific, tension-rich, and platform-native. Captions exist to pay off the hook.',
+    'instagram caption writer':
+      'SKILL FOCUS — Instagram Caption Writer: Instagram-native structure (hook line, short body beats, soft CTA). Include altText. Hashtags at the end (6–10).',
+    'linkedin thought leadership':
+      'SKILL FOCUS — LinkedIn Thought Leadership: first-person insight, generous whitespace, substance over cleverness, discussion CTA. 0–3 hashtags max.',
+    'x thread generator':
+      'SKILL FOCUS — X Thread Generator: emit a numbered thread[] (6–10 posts), each under 280 chars. Post 1 must work standalone.',
+    'carousel creator':
+      'SKILL FOCUS — Carousel Creator: emit slides[] with cover hook, 4–6 content slides, final CTA slide. Each slide has headline + body.',
+    'story sequence creator':
+      'SKILL FOCUS — Story Sequence Creator: emit frames[] (3–6), one line each, with stickerHint where useful.',
+    'short-form video script writer':
+      'SKILL FOCUS — Short-Form Video Script: emit video{} with hook, valueBeats, cta, onScreenText, shotList, spokenScript.',
+    'video storyboard creator':
+      'SKILL FOCUS — Video Storyboard: emit video{} with detailed shotList and onScreenText for every beat.',
+    'content repurposer':
+      'SKILL FOCUS — Content Repurposer: produce genuinely different variants[] per selected platform — not the same caption pasted everywhere.',
+    'hashtag researcher':
+      'SKILL FOCUS — Hashtag Researcher: prioritize a strong, tiered hashtag set (reach + niche + brand).',
+    'cta optimizer':
+      'SKILL FOCUS — CTA Optimizer: make the cta field exceptionally strong and objective-aligned; captions should land on it cleanly.',
+    'tone rewriter':
+      'SKILL FOCUS — Tone Rewriter: lean hard into the requested tone while staying on-brand.',
+    'grammar & clarity editor':
+      'SKILL FOCUS — Grammar & Clarity: prioritize clarity, rhythm, and correctness in the requested language.',
+    'educational content creator':
+      'SKILL FOCUS — Educational: teach one clear idea with concrete steps or myths vs truth.',
+    'personal brand storyteller':
+      'SKILL FOCUS — Personal Brand Storyteller: narrative voice, vulnerable specificity, lesson at the end.',
+    'business promo writer':
+      'SKILL FOCUS — Business Promo: value-first promotion that never reads like a hard ad.',
+    'offer promotion post generator':
+      'SKILL FOCUS — Offer Promo: urgency + clarity for a live offer without spam energy.',
+    'product launch post creator':
+      'SKILL FOCUS — Product Launch: teaser energy, clear product value, soft launch CTA.',
+    'testimonial post generator':
+      'SKILL FOCUS — Testimonial: social-proof framing; quote energy without fabricating claims.',
+    'image prompt generator':
+      'SKILL FOCUS — Image Prompt Generator: fill visualDirection with a rich art-direction brief matching brand colors/style; still emit full copy.',
+  };
+
+  // Fuzzy match by included skill name
+  for (const [key, value] of Object.entries(map)) {
+    if (name.includes(key) || key.includes(name)) return value;
+  }
+  return `SKILL FOCUS — ${skill}: apply this skill's specialty while still returning the full structured payload.`;
+}
+
+function structuredOutputRequirements(format: string, platforms: string[]): string {
+  const lines: string[] = [
+    'STRUCTURED OUTPUT REQUIREMENTS:',
+    '- Always emit hooks (exactly 3), captions (v1/v2/v3), hashtags, cta, altText, visualDirection via the emit_content tool.',
+  ];
+
+  if (formatNeedsSlides(format)) {
+    lines.push(
+      '- Also emit slides[] (cover + 4–6 content slides + CTA slide). Each item: { index, headline, body, visualDirection }.'
+    );
+  }
+  if (formatNeedsFrames(format)) {
+    lines.push(
+      '- Also emit frames[] (3–6). Each item: { index, text, stickerHint?, visualDirection? }.'
+    );
+  }
+  if (formatNeedsThread(format)) {
+    lines.push(
+      '- Also emit thread[] (6–10). Each item: { index, text } with text under 280 characters.'
+    );
+  }
+  if (formatNeedsVideo(format)) {
+    lines.push(
+      '- Also emit video: { hook, valueBeats[], cta, onScreenText[], shotList[], spokenScript }.'
+    );
+  }
+
+  if (platforms.length > 1) {
+    lines.push(
+      `- Emit variants[] with one object per platform (${platforms.join(', ')}). Each variant must be genuinely adapted (not identical copy): { platform, hook, caption, hashtags, cta, altText }. Include slides/frames/thread/video on the variant when the format needs them.`
+    );
+  } else if (platforms.length === 1) {
+    lines.push(
+      `- Emit variants[] with a single object for platform "${platforms[0]}" matching the primary caption.`
+    );
+  }
+
+  return lines.join('\n');
+}
+
 /**
  * Builds the SYSTEM prompt for a generation request, grounded in the
- * business's brand context supplied with the request.
+ * business's brand context supplied with the request (preferably from DB).
  */
 export function composeBrandPrompt(req: GenerateRequest): string {
   const biz = req.brand;
@@ -53,10 +144,9 @@ export function composeBrandPrompt(req: GenerateRequest): string {
   const lines: string[] = [];
 
   lines.push(
-    'You are the on-brand content generator inside ContentOS, a Create Studio for social content.'
+    'You are the on-brand content generator inside ContentOS. Produce a complete content package — not a generic caption.'
   );
 
-  // ---- Identity ----
   lines.push('');
   lines.push('BRAND IDENTITY:');
   lines.push(`- Name: ${biz.name}`);
@@ -64,8 +154,7 @@ export function composeBrandPrompt(req: GenerateRequest): string {
   if (biz.mission) lines.push(`- Mission / positioning: ${biz.mission}`);
   if (biz.summary) lines.push(`- Summary: ${biz.summary}`);
 
-  // ---- Voice ----
-  if (biz?.style || biz?.tones?.length || biz?.kw?.length || biz?.avoid?.length) {
+  if (biz.style || biz.tones?.length || biz.kw?.length || biz.avoid?.length) {
     lines.push('');
     lines.push('VOICE:');
     if (biz.style) lines.push(`- Writing style: ${biz.style}`);
@@ -74,8 +163,7 @@ export function composeBrandPrompt(req: GenerateRequest): string {
     if (biz.avoid?.length) lines.push(`- Never use these words: ${biz.avoid.join(', ')}`);
   }
 
-  // ---- Voice examples (few-shot — the strongest voice signal we have) ----
-  const examples = (biz?.examples ?? []).filter((e) => e && e.trim()).slice(0, 3);
+  const examples = (biz.examples ?? []).filter((e) => e && e.trim()).slice(0, 3);
   if (examples.length) {
     lines.push('');
     lines.push(
@@ -88,41 +176,31 @@ export function composeBrandPrompt(req: GenerateRequest): string {
     lines.push('--- End of examples ---');
   }
 
-  // ---- Audience ----
   lines.push('');
   lines.push('AUDIENCE:');
   if (req.audience && req.audience !== 'Brand default' && req.audience.trim()) {
     lines.push(`- Write specifically for: ${req.audience}`);
-  } else if (biz?.aud?.length) {
-    for (const a of biz.aud) {
-      lines.push(`- ${a.n}: ${a.d}`);
-    }
+  } else if (biz.aud?.length) {
+    for (const a of biz.aud) lines.push(`- ${a.n}: ${a.d}`);
   } else {
     lines.push('- General audience for this brand.');
   }
 
-  // ---- Pillars ----
-  if (req.usePillars && biz?.pillars?.length) {
+  if (req.usePillars && biz.pillars?.length) {
     lines.push('');
     lines.push('CONTENT PILLARS (draw the angle from one of these):');
-    for (const p of biz.pillars) {
-      lines.push(`- ${p.n} (${p.pct}% of content mix)`);
-    }
+    for (const p of biz.pillars) lines.push(`- ${p.n} (${p.pct}% of content mix)`);
   }
 
-  // ---- Offers ----
-  if (req.useOffers && biz?.offers?.length) {
+  if (req.useOffers && biz.offers?.length) {
     const live = biz.offers.filter((o) => o.s === 'Live');
     if (live.length) {
       lines.push('');
       lines.push('ACTIVE OFFERS (weave one in naturally if it fits, do not force it):');
-      for (const o of live) {
-        lines.push(`- ${o.n} — ${o.d}`);
-      }
+      for (const o of live) lines.push(`- ${o.n} — ${o.d}`);
     }
   }
 
-  // ---- Products ----
   if (req.useProducts) {
     lines.push('');
     lines.push(
@@ -130,15 +208,30 @@ export function composeBrandPrompt(req: GenerateRequest): string {
     );
   }
 
-  // ---- CTAs / objective / tone / language / length / format ----
+  if (req.attachments?.length) {
+    lines.push('');
+    lines.push('ATTACHMENTS / REFERENCES (ground the package in these):');
+    for (const a of req.attachments) {
+      lines.push(`- ${a.kind}${a.note ? `: ${a.note}` : ''}${a.url ? ` (${a.url})` : ''}`);
+    }
+  }
+
+  if (req.clientFeedback?.trim()) {
+    lines.push('');
+    lines.push('CLIENT FEEDBACK TO ADDRESS IN THIS REVISION:');
+    lines.push(req.clientFeedback.trim());
+  }
+
+  const skillLine = skillInstruction(req.skill);
+  if (skillLine) {
+    lines.push('');
+    lines.push(skillLine);
+  }
+
   lines.push('');
   lines.push('CALL TO ACTION:');
-  if (biz?.ctas?.length) {
-    lines.push(`- Preferred CTAs for this brand: ${biz.ctas.join(' | ')}`);
-  }
-  if (req.ctaStyle) {
-    lines.push(`- Requested CTA style for this generation: ${req.ctaStyle}`);
-  }
+  if (biz.ctas?.length) lines.push(`- Preferred CTAs for this brand: ${biz.ctas.join(' | ')}`);
+  if (req.ctaStyle) lines.push(`- Requested CTA style for this generation: ${req.ctaStyle}`);
 
   lines.push('');
   lines.push('OBJECTIVE:');
@@ -169,8 +262,11 @@ export function composeBrandPrompt(req: GenerateRequest): string {
   lines.push(formatGuidance(req.format, req.platforms));
 
   lines.push('');
+  lines.push(structuredOutputRequirements(req.format, req.platforms));
+
+  lines.push('');
   lines.push(
-    'OUTPUT: Return ONLY the structured fields via the emit_content tool — 3 distinct hooks (each from a DIFFERENT hook framework above, not rewordings of each other), 3 caption versions (V1/V2/V3, each a genuinely different angle: e.g. story-led, direct/bold, benefit-led), a relevant hashtag set, and one CTA line. Do not include any extra commentary outside the tool call.'
+    'QUALITY BAR: Specific > generic. Sound like the brand examples. No AI-sounding filler. Platform rules are non-negotiable. Return ONLY via the emit_content tool.'
   );
 
   return lines.join('\n');

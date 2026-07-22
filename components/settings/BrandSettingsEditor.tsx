@@ -137,6 +137,7 @@ export default function BrandSettingsEditor() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <AiUsesCard name={biz.name} onSuggest={suggestWithAI} suggesting={suggesting} />
           <ClientApprovalCard bizId={setBiz} />
+          <WorkspaceCard />
           <PillarsCard bizId={setBiz} />
           <OffersCard bizId={setBiz} />
           <CtasCard bizId={setBiz} />
@@ -422,6 +423,53 @@ function VisualIdentityCard({ bizId }: { bizId: BizId }) {
         />
         <span style={{ fontSize: 10, color: 'var(--ink-faint)' }}>Tap the mark to recolor</span>
       </div>
+
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-hairline)' }}>
+        <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 8 }}>Visual production kit</div>
+        <input
+          value={biz.logoUrl ?? ''}
+          onChange={(e) => updateBusiness(bizId, { logoUrl: e.target.value || undefined })}
+          placeholder="Logo URL (https://…)"
+          style={{ ...smallInput, width: '100%', marginBottom: 8 }}
+        />
+        <input
+          value={biz.visualKit?.photographyStyle ?? ''}
+          onChange={(e) =>
+            updateBusiness(bizId, {
+              visualKit: { ...biz.visualKit, photographyStyle: e.target.value },
+            })
+          }
+          placeholder="Photography style (e.g. natural light, editorial)"
+          style={{ ...smallInput, width: '100%', marginBottom: 8 }}
+        />
+        <textarea
+          value={biz.visualKit?.artDirection ?? ''}
+          onChange={(e) =>
+            updateBusiness(bizId, {
+              visualKit: { ...biz.visualKit, artDirection: e.target.value },
+            })
+          }
+          placeholder="Art direction notes…"
+          rows={2}
+          style={{ ...smallInput, width: '100%', marginBottom: 8, resize: 'vertical' }}
+        />
+        <input
+          value={(biz.visualKit?.bannedPatterns ?? []).join(', ')}
+          onChange={(e) =>
+            updateBusiness(bizId, {
+              visualKit: {
+                ...biz.visualKit,
+                bannedPatterns: e.target.value
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              },
+            })
+          }
+          placeholder="Banned patterns (comma-separated)"
+          style={{ ...smallInput, width: '100%' }}
+        />
+      </div>
     </Card>
   );
 }
@@ -662,6 +710,64 @@ function ClientApprovalCard({ bizId }: { bizId: BizId }) {
       ) : (
         <Button size="sm" variant="primary" onClick={enableLink}>
           Create review link
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function WorkspaceCard() {
+  const showToast = useAppStore((s) => s.showToast);
+  const [busy, setBusy] = React.useState(false);
+  const [info, setInfo] = React.useState<{ name: string; role: string; memberCount: number } | null>(
+    null
+  );
+
+  async function ensureWorkspace() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch('/api/workspace', { method: 'POST' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        workspace?: { name: string };
+        role?: string;
+        memberCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'failed');
+      setInfo({
+        name: data.workspace?.name || 'Agency workspace',
+        role: data.role || 'owner',
+        memberCount: data.memberCount ?? 1,
+      });
+      showToast('Workspace ready — roles: owner / editor / viewer');
+    } catch {
+      showToast('Could not create workspace (apply migration 0007 if needed)');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <Eyebrow style={{ display: 'block', marginBottom: 9 }}>Agency workspace</Eyebrow>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Minimal roles for agencies: owner, editor, viewer. Brands stay isolated per business; AI
+        budgets and audit events can scope to the workspace.
+      </div>
+      {info ? (
+        <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+          <div>
+            <strong>{info.name}</strong>
+          </div>
+          <div style={{ color: 'var(--ink-muted)', fontSize: 11 }}>
+            Your role: {info.role} · {info.memberCount} member{info.memberCount === 1 ? '' : 's'}
+          </div>
+        </div>
+      ) : (
+        <Button size="sm" variant="primary" onClick={() => void ensureWorkspace()} disabled={busy}>
+          {busy ? 'Setting up…' : 'Enable workspace'}
         </Button>
       )}
     </Card>

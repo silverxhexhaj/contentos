@@ -68,6 +68,8 @@ export function PreviewPanel() {
   const sendForApproval = useStudioStore((s) => s.sendForApproval);
   const schedule = useStudioStore((s) => s.schedule);
   const publishNow = useStudioStore((s) => s.publishNow);
+  const exportPackage = useStudioStore((s) => s.exportPackage);
+  const imgPersisting = useStudioStore((s) => s.imgPersisting);
 
   const showToast = useAppStore((s) => s.showToast);
 
@@ -121,7 +123,16 @@ export function PreviewPanel() {
   }
 
   function handleAddToCampaign() {
-    showToast('Added to a new campaign');
+    const campaign = useStudioStore.getState().campaign;
+    if (!campaign || campaign === 'None') {
+      showToast('Pick a campaign in Inputs, then save — it attaches to the package');
+      return;
+    }
+    showToast(`Campaign “${campaign}” is set on this package — Save or Schedule to persist`);
+  }
+
+  function handleExport() {
+    requireGenerated(() => void exportPackage());
   }
 
   function handleConfirmSchedule() {
@@ -270,8 +281,9 @@ export function PreviewPanel() {
         <div className="grid grid-cols-2 gap-[7px]">
           <button
             type="button"
-            onClick={handleSave}
-            className="text-center font-semibold transition-colors duration-150"
+            onClick={handleExport}
+            disabled={imgPersisting}
+            className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
             style={{
               padding: 9,
               borderRadius: 11,
@@ -280,7 +292,7 @@ export function PreviewPanel() {
               background: 'var(--bg)',
             }}
           >
-            Save draft
+            Export package
           </button>
           <button
             type="button"
@@ -301,8 +313,24 @@ export function PreviewPanel() {
         <div className="grid grid-cols-2 gap-[7px]">
           <button
             type="button"
+            onClick={handleSave}
+            disabled={imgPersisting}
+            className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
+            style={{
+              padding: 9,
+              borderRadius: 11,
+              fontSize: 12,
+              color: 'var(--ink-secondary)',
+              background: 'var(--bg)',
+            }}
+          >
+            {imgPersisting ? 'Saving image…' : 'Save draft'}
+          </button>
+          <button
+            type="button"
             onClick={handleSendForApproval}
-            className="text-center font-semibold transition-colors duration-150"
+            disabled={imgPersisting}
+            className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
             style={{
               padding: 9,
               borderRadius: 11,
@@ -313,10 +341,14 @@ export function PreviewPanel() {
           >
             Send for approval
           </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-[7px]">
           <button
             type="button"
             onClick={handleOpenSchedule}
-            className="text-center font-semibold transition-colors duration-150"
+            disabled={imgPersisting}
+            className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
             style={{
               padding: 9,
               borderRadius: 11,
@@ -327,26 +359,23 @@ export function PreviewPanel() {
           >
             Schedule
           </button>
+          <button
+            type="button"
+            onClick={handlePublish}
+            disabled={imgPersisting}
+            className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
+            style={{
+              padding: 10,
+              borderRadius: 11,
+              fontSize: 12.5,
+              color: '#f3f6f6',
+              background: 'var(--accent)',
+              boxShadow: '0 2px 10px rgba(11,126,133,.3)',
+            }}
+          >
+            Publish / hand off
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={handlePublish}
-          className="text-center font-semibold transition-colors duration-150"
-          style={{
-            padding: 10,
-            borderRadius: 11,
-            fontSize: 12.5,
-            color: '#f3f6f6',
-            background: 'var(--accent)',
-            boxShadow: '0 2px 10px rgba(11,126,133,.3)',
-          }}
-        >
-          Publish now
-          <span style={{ fontSize: 9, fontWeight: 500, opacity: 0.75, marginLeft: 6 }}>
-            simulated
-          </span>
-        </button>
       </div>
 
       {/* Schedule modal */}

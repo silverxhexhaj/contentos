@@ -1,55 +1,114 @@
 import { NextResponse } from 'next/server';
 import type { GenerateImageRequest, GenerateImageResponse } from '@/lib/ai/types';
-import { generateBrandImage, hasGeminiKey, IMAGE_COST_USD } from '@/lib/ai/image';
+import { generateBrandImage } from '@/lib/ai/image';
+import { hasImageProvider } from '@/lib/ai/models';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { requireUser } from '@/lib/auth/requireUser';
+import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
+import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
+import { createServiceClient } from '@/lib/db/supabase';
 
-/**
- * On-brand image generation via Gemini "Nano Banana". Same hardening as the
- * text AI routes: in-handler auth guard + per-user daily spend cap. When no
- * key is configured (or the budget is spent) it returns { error: 'unavailable' }
- * and the UI keeps its placeholder rather than breaking.
- */
 export async function POST(req: Request) {
   const auth = await requireUser();
   if (!auth) {
     return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
   }
   const { supabase, user } = auth;
-
-  let body: GenerateImageRequest | undefined;
+  let runId: string | null = null;
+  const started = Date.now();
 
   try {
-    body = (await req.json()) as GenerateImageRequest;
+    const body = (await req.json()) as GenerateImageRequest;
 
-    if (!hasGeminiKey() || !(await withinUserDailyBudget(supabase, user.id))) {
+    if (!hasImageProvider() || !(await withinUserDailyBudget(supabase, user.id))) {
       return NextResponse.json({ error: 'unavailable' }, { status: 200 });
     }
 
-    const image = await generateBrandImage({
-      brand: body.brand,
+    try {
+      const svc = createServiceClient();
+      runId = await startGenerationRun(svc, user.id, {
+        biz: body.businessId,
+        route: 'generate-image',
+        model: body.provider === 'openai' ? 'gpt-image-1' : 'gemini-2.5-flash-image',
+        input: {
+          ratio: body.ratio,
+          format: body.format,
+          variantCount: body.variantCount ?? 3,
+          provider: body.provider ?? null,
+        },
+      });
+    } catch {
+      /* migration optional */
+    }
+
+    const dbBiz = body.businessId
+      ? await getBusinessBySlug(supabase, body.businessId)
+      : null;
+    const brand = dbBiz ? businessRowToApp(dbBiz) : body.brand;
+
+    const result = await generateBrandImage({
+      brand,
       businessId: body.businessId,
       ratio: body.ratio,
       hook: body.hook,
       caption: body.caption,
       prompt: body.prompt,
       format: body.format,
+      imageBrief: body.imageBrief,
+      referenceUrls: body.referenceUrls,
+      variantCount: body.variantCount ?? 3,
+      provider: body.provider,
     });
 
-    // Flat per-image cost against the caller's daily ledger.
-    console.info(`[ai:generate-image] biz=${body.businessId} ratio=${body.ratio} cost=$${IMAGE_COST_USD}`);
-    await recordUserUsage(supabase, IMAGE_COST_USD, user.id);
+    console.info(
+      `[ai:generate-image] provider=${result.provider} model=${result.model} biz=${body.businessId} ratio=${body.ratio} cost=$${result.costUsd}`
+    );
+    await recordUserUsage(supabase, result.costUsd, user.id);
+
+    if (runId) {
+      try {
+        await completeGenerationRun(createServiceClient(), runId, {
+          status: 'completed',
+          output: {
+            variantCount: 1 + result.variants.length,
+            concept: result.primary.concept,
+            provider: result.provider,
+          },
+          costUsd: result.costUsd,
+          latencyMs: Date.now() - started,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
 
     return NextResponse.json({
-      imageBase64: image.base64,
-      mimeType: image.mimeType,
+      imageBase64: result.primary.base64,
+      mimeType: result.primary.mimeType,
+      concept: result.primary.concept,
+      promptUsed: result.promptUsed,
+      provider: result.provider,
+      variants: result.variants.map((v) => ({
+        imageBase64: v.base64,
+        mimeType: v.mimeType,
+        concept: v.concept,
+      })),
     } satisfies GenerateImageResponse);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[ai:generate-image] failed', message);
-    // Gemini free tier grants no image quota — surface that distinctly so the
-    // owner knows to enable billing rather than thinking the feature is broken.
-    const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(message);
+    if (runId) {
+      try {
+        await completeGenerationRun(createServiceClient(), runId, {
+          status: 'failed',
+          error: message,
+          latencyMs: Date.now() - started,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    const isQuota = /429|RESOURCE_EXHAUSTED|quota|billing/i.test(message);
     return NextResponse.json({ error: isQuota ? 'quota' : 'failed' }, { status: 200 });
   }
 }

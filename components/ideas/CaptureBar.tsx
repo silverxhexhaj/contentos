@@ -78,7 +78,27 @@ export function CaptureBar() {
 
   const onAttach = React.useCallback(
     (kind: string) => {
-      showToast(`${kind} attach — coming soon`);
+      if (kind === 'Screenshot') {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.onchange = () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          setText((t) => (t ? `${t} ` : '') + `[screenshot: ${file.name}] `);
+          showToast('Screenshot noted in idea text — upload the file in Media for tagging');
+        };
+        input.click();
+        return;
+      }
+      if (kind === 'Voice') {
+        const note = window.prompt('Paste a voice transcript or summary');
+        if (!note?.trim()) return;
+        setText((t) => (t ? `${t}\n` : '') + note.trim());
+        showToast('Voice transcript added to idea');
+        return;
+      }
+      showToast('Unknown attach type');
     },
     [showToast]
   );

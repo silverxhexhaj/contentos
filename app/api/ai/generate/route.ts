@@ -1,43 +1,25 @@
 import { NextResponse } from 'next/server';
-import Anthropic from '@anthropic-ai/sdk';
 import type { AiErrorResponse, GenerateRequest, GenerateResponse } from '@/lib/ai/types';
-import { resolveModel, hasAnthropicKey } from '@/lib/ai/models';
-import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+import { resolveModel } from '@/lib/ai/models';
+import { withinBudget } from '@/lib/ai/client';
+import { aiAvailable, structuredToolCall } from '@/lib/ai/service';
 import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
 import { composeBrandPrompt } from '@/lib/ai/composeBrandPrompt';
 import { requireUser } from '@/lib/auth/requireUser';
+import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
+import { normalizeStructuredGenerate } from '@/lib/packages/structured';
+import {
+  completeGenerationRun,
+  saveContentVersion,
+  startGenerationRun,
+  upsertContentPackage,
+} from '@/lib/packages/queries';
+import { snapshotFromGenerate } from '@/lib/packages/structured';
+import type { PlatformId } from '@/lib/seed/types';
 
-function normalizeGenerateResponse(input: unknown): GenerateResponse | null {
-  if (!input || typeof input !== 'object') return null;
-
-  const obj = input as Partial<GenerateResponse> & Record<string, unknown>;
-  const hooks = Array.isArray(obj.hooks)
-    ? obj.hooks.map((h) => (typeof h === 'string' ? h.trim() : '')).filter(Boolean)
-    : [];
-  if (hooks.length !== 3) return null;
-
-  const captionsInput = (obj.captions ?? {}) as Partial<GenerateResponse['captions']>;
-  const captions = {
-    v1: typeof captionsInput.v1 === 'string' ? captionsInput.v1.trim() : '',
-    v2: typeof captionsInput.v2 === 'string' ? captionsInput.v2.trim() : '',
-    v3: typeof captionsInput.v3 === 'string' ? captionsInput.v3.trim() : '',
-  };
-  if (!captions.v1 || !captions.v2 || !captions.v3) return null;
-
-  if (!Array.isArray(obj.hashtags)) return null;
-  const hashtags = obj.hashtags
-    .map((h) => (typeof h === 'string' ? h.trim() : ''))
-    .filter(Boolean);
-
-  const cta = typeof obj.cta === 'string' ? obj.cta.trim() : '';
-  if (!cta) return null;
-
-  return { hooks, captions, hashtags, cta };
-}
-
-const EMIT_CONTENT_TOOL: Anthropic.Tool = {
+const EMIT_CONTENT_TOOL = {
   name: 'emit_content',
-  description: 'Emit the final structured generation output for the Create Studio.',
+  description: 'Emit the final structured content-package output for the Create Studio.',
   input_schema: {
     type: 'object',
     properties: {
@@ -60,54 +42,107 @@ const EMIT_CONTENT_TOOL: Anthropic.Tool = {
       hashtags: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Relevant hashtag set for this post.',
       },
-      cta: { type: 'string', description: 'One CTA line.' },
+      cta: { type: 'string' },
+      altText: { type: 'string', description: 'Accessibility alt text for the primary visual.' },
+      visualDirection: {
+        type: 'string',
+        description: 'Art direction brief for image generation.',
+      },
+      slides: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            index: { type: 'number' },
+            headline: { type: 'string' },
+            body: { type: 'string' },
+            visualDirection: { type: 'string' },
+          },
+          required: ['headline', 'body'],
+        },
+      },
+      frames: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            index: { type: 'number' },
+            text: { type: 'string' },
+            stickerHint: { type: 'string' },
+            visualDirection: { type: 'string' },
+          },
+          required: ['text'],
+        },
+      },
+      thread: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            index: { type: 'number' },
+            text: { type: 'string' },
+          },
+          required: ['text'],
+        },
+      },
+      video: {
+        type: 'object',
+        properties: {
+          hook: { type: 'string' },
+          valueBeats: { type: 'array', items: { type: 'string' } },
+          cta: { type: 'string' },
+          onScreenText: { type: 'array', items: { type: 'string' } },
+          shotList: { type: 'array', items: { type: 'string' } },
+          spokenScript: { type: 'string' },
+        },
+      },
+      variants: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            platform: { type: 'string' },
+            hook: { type: 'string' },
+            caption: { type: 'string' },
+            hashtags: { type: 'array', items: { type: 'string' } },
+            cta: { type: 'string' },
+            altText: { type: 'string' },
+          },
+          required: ['platform', 'caption'],
+        },
+      },
     },
     required: ['hooks', 'captions', 'hashtags', 'cta'],
   },
 };
 
-/**
- * Second-pass quality gate: a critic call reviews the draft against the brand
- * brief and platform rules, fixes the weakest parts, and re-emits the payload.
- * Best-effort — any failure returns the first-pass draft untouched.
- */
 async function refinePass(
-  client: Anthropic,
-  model: string,
+  modelLabel: string,
   brandSystem: string,
   brief: string,
   draft: GenerateResponse
-): Promise<{ refined: GenerateResponse; usage: Anthropic.Usage } | null> {
+): Promise<{ refined: GenerateResponse; costUsd: number } | null> {
   const criticSystem =
     brandSystem +
     '\n\nROLE CHANGE — QUALITY EDITOR PASS:\n' +
     'You are now the senior editor reviewing a draft generation against everything above.\n' +
-    '- Check each hook: is it from a distinct framework, would it stop the scroll, does it sound like the voice examples?\n' +
-    '- Check each caption version: brand voice match, banned words, platform/format rules, language instruction, CTA quality.\n' +
-    '- Anything generic, "AI-sounding", or off-voice: rewrite it. Anything already strong: keep it EXACTLY as is.\n' +
-    '- Return the full final payload via the emit_content tool (all fields, improved where needed).';
+    '- Check each hook: distinct framework, scroll-stopping, on-voice.\n' +
+    '- Check captions and variants: brand voice, banned words, platform/format rules, language, CTA.\n' +
+    '- Check structured extras (slides/frames/thread/video) for completeness.\n' +
+    '- Anything generic or off-voice: rewrite. Anything strong: keep EXACTLY.\n' +
+    '- Return the full final payload via emit_content.';
 
-  const response = await client.messages.create({
-    model,
-    max_tokens: 2048,
+  const result = await structuredToolCall({
+    route: 'generate-refine',
+    modelLabel,
     system: criticSystem,
-    messages: [
-      {
-        role: 'user',
-        content: `BRIEF:\n${brief}\n\nDRAFT TO REVIEW:\n${JSON.stringify(draft, null, 2)}`,
-      },
-    ],
-    tools: [EMIT_CONTENT_TOOL],
-    tool_choice: { type: 'tool', name: 'emit_content' },
+    user: `BRIEF:\n${brief}\n\nDRAFT TO REVIEW:\n${JSON.stringify(draft, null, 2)}`,
+    tool: EMIT_CONTENT_TOOL,
   });
-
-  const toolUse = response.content.find(
-    (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
-  );
-  if (!toolUse) return null;
-  return { refined: toolUse.input as GenerateResponse, usage: response.usage };
+  const refined = normalizeStructuredGenerate(result.input);
+  if (!refined) return null;
+  return { refined, costUsd: result.costUsd };
 }
 
 export async function POST(req: Request) {
@@ -117,73 +152,161 @@ export async function POST(req: Request) {
   }
   const { supabase, user } = auth;
 
-  let body: GenerateRequest | undefined;
+  let runId: string | null = null;
+  const started = Date.now();
 
   try {
-    body = (await req.json()) as GenerateRequest;
+    const body = (await req.json()) as GenerateRequest;
 
-    if (!hasAnthropicKey() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
+    if (!aiAvailable() || !(await withinUserDailyBudget(supabase, user.id))) {
       return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
     }
-    if (!body.brand) {
-      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
+
+    // Prefer authoritative DB brand over client snapshot.
+    const dbBiz = body.businessId
+      ? await getBusinessBySlug(supabase, body.businessId)
+      : null;
+    const brand = dbBiz ? businessRowToApp(dbBiz) : body.brand;
+    if (!brand) {
+      return NextResponse.json(
+        { error: 'failed', message: 'Brand context required' } satisfies AiErrorResponse,
+        { status: 400 }
+      );
     }
 
-    const client = createClient();
-    const model = resolveModel(body.model);
-    const system = composeBrandPrompt(body);
+    const request: GenerateRequest = { ...body, brand };
+    const resolved = resolveModel(body.model);
+    const system = composeBrandPrompt(request);
     const userMessage =
-      body.prompt && body.prompt.trim()
-        ? body.prompt
-        : 'Generate on-brand content for this business based on the brief above.';
+      body.prompt?.trim() ||
+      'Generate on-brand content for this business based on the brief above.';
 
-    // NOTE: the current Claude models (Sonnet 5, Opus 4.8) no longer accept the
-    // `temperature` parameter — passing it returns a 400. The creativity slider
-    // is retained in the UI but not sent as temperature.
-    const response = await client.messages.create({
-      model,
-      max_tokens: 2048,
-      system,
-      messages: [{ role: 'user', content: userMessage }],
-      tools: [EMIT_CONTENT_TOOL],
-      tool_choice: { type: 'tool', name: 'emit_content' },
-    });
+    try {
+      runId = await startGenerationRun(supabase, user.id, {
+        packageId: body.packageId,
+        biz: body.businessId,
+        route: 'generate',
+        model: resolved.modelId,
+        input: {
+          prompt: body.prompt,
+          format: body.format,
+          platforms: body.platforms,
+          skill: body.skill,
+          provider: resolved.provider,
+          uiModel: body.model,
+        },
+      });
+    } catch {
+      // generation_run table may not exist yet — continue without tracing
+      runId = null;
+    }
 
-    const cost = recordUsage('generate', model, response.usage);
-    await recordUserUsage(supabase, cost, user.id);
-
-    const toolUse = response.content.find(
-      (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
-    );
-
-    if (!toolUse) {
+    let cost = 0;
+    let toolInput: Record<string, unknown>;
+    try {
+      const first = await structuredToolCall({
+        route: 'generate',
+        resolved,
+        system,
+        user: userMessage,
+        tool: EMIT_CONTENT_TOOL,
+      });
+      cost += first.costUsd;
+      await recordUserUsage(supabase, first.costUsd, user.id);
+      toolInput = first.input;
+    } catch {
+      if (runId) {
+        await completeGenerationRun(supabase, runId, {
+          status: 'failed',
+          error: 'no tool output',
+          costUsd: cost,
+          latencyMs: Date.now() - started,
+        }).catch(() => {});
+      }
       return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
 
-    const initialResult = normalizeGenerateResponse(toolUse.input);
+    const initialResult = normalizeStructuredGenerate(toolInput);
     if (!initialResult) {
+      if (runId) {
+        await completeGenerationRun(supabase, runId, {
+          status: 'failed',
+          error: 'invalid structured output',
+          costUsd: cost,
+          latencyMs: Date.now() - started,
+        }).catch(() => {});
+      }
       return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
     }
     let result = initialResult;
 
-    // Self-critique pass — budget-guarded and best-effort: a failure here
-    // never degrades the response below the first-pass draft.
     if (withinBudget() && (await withinUserDailyBudget(supabase, user.id))) {
       try {
-        const refined = await refinePass(client, model, system, userMessage, result);
+        const refined = await refinePass(body.model || resolved.uiLabel, system, userMessage, result);
         if (refined) {
-          const refineCost = recordUsage('generate-refine', model, refined.usage);
-          await recordUserUsage(supabase, refineCost, user.id);
-          const normalizedRefinement = normalizeGenerateResponse(refined.refined);
-          if (normalizedRefinement) result = normalizedRefinement;
+          await recordUserUsage(supabase, refined.costUsd, user.id);
+          cost += refined.costUsd;
+          result = refined.refined;
         }
       } catch {
-        // keep the first-pass result
+        // keep first-pass
       }
     }
 
-    return NextResponse.json(result);
-  } catch {
+    const platforms = (body.platforms?.length ? body.platforms : ['ig']) as PlatformId[];
+    const snapshot = snapshotFromGenerate(result, { platforms });
+
+    let packageId = body.packageId ?? undefined;
+    try {
+      const saved = await upsertContentPackage(
+        supabase,
+        {
+          id: packageId,
+          biz: body.businessId,
+          title: snapshot.hooks[0]?.slice(0, 64),
+          brief: body.prompt,
+          format: body.format,
+          objective: body.objective,
+          audience: body.audience,
+          language: body.language,
+          tone: body.tone,
+          campaign: '',
+          status: 'ready',
+          skill: body.skill,
+          platforms,
+          snapshot,
+        },
+        user.id
+      );
+      packageId = saved.id;
+      await saveContentVersion(supabase, saved.id, user.id, snapshot, 'generate');
+    } catch (err) {
+      console.warn('[ai:generate] package persist skipped', err);
+    }
+
+    if (runId) {
+      await completeGenerationRun(supabase, runId, {
+        status: 'completed',
+        output: result as unknown as Record<string, unknown>,
+        costUsd: cost,
+        latencyMs: Date.now() - started,
+      }).catch(() => {});
+    }
+
+    return NextResponse.json({
+      ...result,
+      packageId,
+      generationRunId: runId ?? undefined,
+    } satisfies GenerateResponse);
+  } catch (err) {
+    console.error('[ai:generate] failed', err);
+    if (runId) {
+      await completeGenerationRun(supabase, runId, {
+        status: 'failed',
+        error: err instanceof Error ? err.message : 'failed',
+        latencyMs: Date.now() - started,
+      }).catch(() => {});
+    }
     return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
   }
 }

@@ -6,6 +6,7 @@ import { Card, Eyebrow } from '@/components/ui';
 export function HookCard() {
   const hooks = useStudioStore((s) => s.hooks);
   const hookIdx = useStudioStore((s) => s.hookIdx);
+  const transforming = useStudioStore((s) => s.transforming);
   const regenHook = useStudioStore((s) => s.regenHook);
 
   const hookText = hooks.length > 0 ? hooks[hookIdx % hooks.length] : '';
@@ -23,11 +24,13 @@ export function HookCard() {
       </div>
       <button
         type="button"
-        onClick={() => regenHook()}
-        title="Regenerate this section"
-        className="shrink-0 rounded-full border border-[var(--border-strong)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ink-muted)] transition-colors duration-150 hover:border-[rgba(11,126,133,.4)] hover:text-[var(--accent)]"
+        onClick={() => void regenHook()}
+        disabled={transforming}
+        title="Regenerate this hook with AI"
+        aria-label="Regenerate hook"
+        className="shrink-0 rounded-full border border-[var(--border-strong)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ink-muted)] transition-colors duration-150 hover:border-[rgba(11,126,133,.4)] hover:text-[var(--accent)] disabled:opacity-50"
       >
-        ↻ Section
+        {transforming ? '…' : '↻ Regen'}
       </button>
     </Card>
   );

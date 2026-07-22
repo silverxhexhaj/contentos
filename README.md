@@ -40,6 +40,8 @@ Before the first production deploy:
 2. **Set the environment variables** in the Vercel project settings (Production
    and Preview). Mirror `.env.local.example`:
    - `ANTHROPIC_API_KEY`
+   - `OPENAI_API_KEY` (optional — GPT text + ChatGPT Image)
+   - `GEMINI_API_KEY` (optional — Gemini image generation)
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (server-only)

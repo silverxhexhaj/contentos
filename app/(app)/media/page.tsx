@@ -35,6 +35,7 @@ function fileToBase64(file: File): Promise<string> {
 export default function MediaPage() {
   const router = useRouter();
   const loadStudio = useStudioStore((s) => s.loadStudio);
+  const attachMedia = useStudioStore((s) => s.attachMedia);
   const showToast = useAppStore((s) => s.showToast);
   const activeBusinessId = useActiveBusinessId();
 
@@ -162,9 +163,11 @@ export default function MediaPage() {
   };
 
   const handleUse = (media: SeedMedia) => {
-    loadStudio({ biz: media.biz });
+    attachMedia(media);
+    if (media.biz) {
+      loadStudio({ biz: media.biz });
+    }
     router.push('/create');
-    showToast(`Added to studio canvas — ${media.title}`);
   };
 
   return (

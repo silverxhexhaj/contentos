@@ -70,7 +70,9 @@ export function decoratePost(post: SeedPost): DecoratedPost {
     stLabel: status?.label ?? post.status,
     stBg: status?.bg ?? '#eef1f1',
     stColor: status?.color ?? '#647070',
-    thumb: `repeating-linear-gradient(45deg, ${c1} 0 6px, ${c2} 6px 12px)`,
+    thumb: post.imageUrl
+      ? `url(${post.imageUrl}) center / cover no-repeat`
+      : `repeating-linear-gradient(45deg, ${c1} 0 6px, ${c2} 6px 12px)`,
     dateLabel: formatDateLabel(post.day),
     meta: `${post.type} · ${bizName}`,
   };

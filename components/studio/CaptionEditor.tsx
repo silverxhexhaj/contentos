@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import type { TransformKind } from '@/lib/ai/types';
+import { platformCharLimit } from '@/lib/packages/structured';
 import { Card, cn } from '@/components/ui';
 
 const CAP_ACTIONS: Array<{ kind: TransformKind; label: string }> = [
@@ -19,11 +20,15 @@ export function CaptionEditor() {
   const caption = useStudioStore((s) => s.caption);
   const captionLive = useStudioStore((s) => s.captionLive);
   const capKey = useStudioStore((s) => s.capKey);
+  const preview = useStudioStore((s) => s.preview);
+  const transforming = useStudioStore((s) => s.transforming);
   const applyTransform = useStudioStore((s) => s.applyTransform);
   const editCaption = useStudioStore((s) => s.editCaption);
 
   const charCount = captionLive.length;
   const wordCount = captionLive.trim().length > 0 ? captionLive.trim().split(/\s+/).length : 0;
+  const limit = platformCharLimit(preview);
+  const overLimit = limit != null && charCount > limit;
 
   return (
     <Card padded={false} className="overflow-hidden">
@@ -32,35 +37,36 @@ export function CaptionEditor() {
           <button
             key={a.kind}
             type="button"
-            onClick={() => applyTransform(a.kind)}
+            disabled={transforming}
+            onClick={() => void applyTransform(a.kind)}
             className={cn(
               'rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors duration-150',
-              'bg-[var(--bg)] hover:bg-[rgba(11,126,133,.08)] hover:text-[var(--accent)]'
+              'bg-[var(--bg)] hover:bg-[rgba(11,126,133,.08)] hover:text-[var(--accent)] disabled:opacity-50'
             )}
           >
             {a.label}
           </button>
         ))}
       </div>
-      <div
+      <textarea
         key={capKey}
-        contentEditable
-        suppressContentEditableWarning
-        onInput={(e) => editCaption(e.currentTarget.innerText)}
-        className="cursor-text px-4 py-3.5 text-[13.5px] leading-[1.6] text-[var(--ink)] outline-none"
-        style={{ whiteSpace: 'pre-wrap', minHeight: 120 }}
-      >
-        {caption}
-      </div>
+        aria-label="Caption"
+        defaultValue={caption}
+        onChange={(e) => editCaption(e.target.value)}
+        className="w-full cursor-text px-4 py-3.5 text-[13.5px] leading-[1.6] text-[var(--ink)] outline-none bg-transparent resize-y border-none"
+        style={{ whiteSpace: 'pre-wrap', minHeight: 120, fontFamily: 'inherit' }}
+      />
       <div className="flex items-center border-t border-[var(--border-hairline)] px-3.5 py-2 text-[10.5px] text-[var(--ink-muted)]">
-        <span>
-          {charCount} chars · {wordCount} words
+        <span className={overLimit ? 'font-semibold text-[#b91c1c]' : undefined}>
+          {charCount} chars
+          {limit != null ? ` / ${limit} ${preview.toUpperCase()} limit` : ''} · {wordCount} words
+          {transforming ? ' · transforming…' : ''}
         </span>
         <span className="ml-auto flex items-center gap-[5px]">
           <svg width="11" height="11" viewBox="0 0 16 16" fill="var(--accent)">
             <path d="M8 1.5 L9.6 6.4 L14.5 8 L9.6 9.6 L8 14.5 L6.4 9.6 L1.5 8 L6.4 6.4 Z" />
           </svg>
-          Click anywhere to edit — preview updates live
+          Edit — preview updates live
         </span>
       </div>
     </Card>

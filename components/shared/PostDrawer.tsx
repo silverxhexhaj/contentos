@@ -120,7 +120,13 @@ export default function PostDrawer() {
         <div className="flex flex-col gap-4">
           <div
             className="relative flex items-center justify-between rounded-[var(--radius-card)] overflow-hidden"
-            style={{ height: 96, background: post.thumb, padding: 12 }}
+            style={{
+              height: 160,
+              background: post.imageUrl
+                ? `url(${post.imageUrl}) center / cover no-repeat`
+                : post.thumb,
+              padding: 12,
+            }}
           >
             <span
               className="inline-flex items-center justify-center rounded-full"

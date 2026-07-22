@@ -2,14 +2,16 @@
 
 import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
-import { useAppStore } from '@/lib/store/appStore';
-import { useBusinessStore } from '@/lib/store/businessStore';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
+import { useBusinessStore } from '@/lib/store/businessStore';
 import { Skeleton, cn } from '@/components/ui';
 import { HookCard } from './HookCard';
 import { CaptionEditor } from './CaptionEditor';
 import { VisualCard } from './VisualCard';
+import { FormatEditors } from './FormatEditors';
+
+type CanvasTab = 'concept' | 'copy' | 'visual' | 'format';
 
 function SparkleIcon({ size = 22, color = 'var(--accent)' }: { size?: number; color?: string }) {
   return (
@@ -94,10 +96,30 @@ function GeneratedState() {
   const version = useStudioStore((s) => s.version);
   const model = useStudioStore((s) => s.model);
   const lang = useStudioStore((s) => s.lang);
+  const format = useStudioStore((s) => s.format);
   const setVersion = useStudioStore((s) => s.setVersion);
+  const adaptForPlatform = useStudioStore((s) => s.adaptForPlatform);
   const generate = useStudioStore((s) => s.generate);
-  const setField = useStudioStore((s) => s.setField);
-  const showToast = useAppStore.getState().showToast;
+  const [tab, setTab] = React.useState<CanvasTab>('copy');
+
+  const tabs: Array<{ id: CanvasTab; label: string }> = [
+    { id: 'concept', label: 'Concept' },
+    { id: 'copy', label: 'Copy' },
+    { id: 'visual', label: 'Visual' },
+    {
+      id: 'format',
+      label:
+        format === 'Carousel'
+          ? 'Slides'
+          : format === 'X thread'
+            ? 'Thread'
+            : format === 'Short video'
+              ? 'Script'
+              : format === 'Story' || format === 'Stories'
+                ? 'Frames'
+                : 'Format',
+    },
+  ];
 
   return (
     <div className="flex animate-[fadeUp_.3s_ease] flex-col gap-3.5">
@@ -132,20 +154,69 @@ function GeneratedState() {
         </span>
       </div>
 
-      <HookCard />
-      <CaptionEditor />
-      <VisualCard />
+      <div className="flex gap-1 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-1">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={cn(
+              'flex-1 rounded-[8px] px-2 py-[6px] text-[11px] font-semibold transition-colors',
+              tab === t.id
+                ? 'bg-[var(--ink)] text-[var(--bg)]'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-      <div className="flex items-center gap-2 px-1 py-0.5">
+      {tab === 'concept' ? (
+        <div className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-[var(--shadow-card)]">
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+            Package concept
+          </div>
+          <HookCard />
+          <div className="mt-2 text-[11.5px] leading-[1.5] text-[var(--ink-secondary)]">
+            Format: <strong>{format}</strong>. Use Copy / Visual / Format tabs to finish the package.
+          </div>
+        </div>
+      ) : null}
+
+      {tab === 'copy' ? (
+        <>
+          <HookCard />
+          <CaptionEditor />
+        </>
+      ) : null}
+
+      {tab === 'visual' ? <VisualCard /> : null}
+
+      {tab === 'format' ? (
+        <>
+          {format === 'Carousel' ? <VisualCard /> : null}
+          <FormatEditors />
+          {format !== 'Carousel' &&
+          format !== 'X thread' &&
+          format !== 'Short video' &&
+          format !== 'Story' &&
+          format !== 'Stories' ? (
+            <div className="rounded-[14px] border border-dashed border-[var(--border)] p-4 text-center text-[12px] text-[var(--ink-muted)]">
+              This format uses the Copy + Visual tabs. Switch format to Carousel, Story, Thread, or Short
+              video for specialized editors.
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
+      <div className="flex items-center gap-2 px-1 py-0.5 flex-wrap">
         <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">Adapt for</span>
         {SEED.platforms.map((p) => (
           <button
             key={p.id}
             type="button"
-            onClick={() => {
-              setField({ preview: p.id });
-              showToast(`Adapted for ${p.name}`);
-            }}
+            onClick={() => void adaptForPlatform(p.id)}
             className="flex items-center gap-[5px] rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[rgba(11,126,133,.4)] hover:text-[var(--accent)]"
           >
             {p.name}

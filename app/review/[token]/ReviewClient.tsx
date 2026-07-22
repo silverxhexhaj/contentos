@@ -135,6 +135,8 @@ function ReviewPostCard({
 }) {
   const [showFeedback, setShowFeedback] = React.useState(false);
   const [feedback, setFeedback] = React.useState('');
+  const [copyNote, setCopyNote] = React.useState('');
+  const [imageNote, setImageNote] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState(false);
 
@@ -175,10 +177,25 @@ function ReviewPostCard({
     setBusy(true);
     setError(false);
     try {
+      const comments = [
+        copyNote.trim()
+          ? { targetKind: 'copy' as const, targetId: post.id, comment: copyNote.trim() }
+          : null,
+        imageNote.trim()
+          ? { targetKind: 'image' as const, targetId: post.id, comment: imageNote.trim() }
+          : null,
+      ].filter(Boolean);
+
       const res = await fetch(`/api/review/${token}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postId: post.id, action, feedback: feedback.trim() || undefined }),
+        body: JSON.stringify({
+          postId: post.id,
+          action,
+          feedback: feedback.trim() || undefined,
+          packageId: post.packageId,
+          comments,
+        }),
       });
       if (!res.ok) throw new Error('failed');
       onDecided(action === 'approve' ? 'approved' : 'changes');
@@ -256,8 +273,8 @@ function ReviewPostCard({
                 autoFocus
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="What should change? (e.g. mention the weekend offer, shorter, different photo…)"
-                rows={3}
+                placeholder="Overall feedback (e.g. shorter, mention weekend offer…)"
+                rows={2}
                 style={{
                   width: '100%',
                   boxSizing: 'border-box',
@@ -268,6 +285,34 @@ function ReviewPostCard({
                   border: '1px solid #e3e9e8',
                   fontFamily: 'inherit',
                   resize: 'vertical',
+                }}
+              />
+              <input
+                value={copyNote}
+                onChange={(e) => setCopyNote(e.target.value)}
+                placeholder="Comment on copy (optional)"
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  fontSize: 12.5,
+                  padding: '8px 12px',
+                  borderRadius: 11,
+                  border: '1px solid #e3e9e8',
+                  fontFamily: 'inherit',
+                }}
+              />
+              <input
+                value={imageNote}
+                onChange={(e) => setImageNote(e.target.value)}
+                placeholder="Comment on image (optional)"
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  fontSize: 12.5,
+                  padding: '8px 12px',
+                  borderRadius: 11,
+                  border: '1px solid #e3e9e8',
+                  fontFamily: 'inherit',
                 }}
               />
               <div style={{ display: 'flex', gap: 8 }}>

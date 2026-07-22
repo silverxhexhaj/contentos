@@ -4,9 +4,13 @@ import * as React from 'react';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useBusinessStore, orderedBusinessIds } from '@/lib/store/businessStore';
+import { useMediaStore } from '@/lib/store/mediaStore';
+import { createBrowserClient } from '@/lib/db/supabase';
+import { uploadMediaFile } from '@/lib/db/queries';
 import { SEED } from '@/lib/seed';
 import type { BizId } from '@/lib/seed/types';
 import { Eyebrow, Select, SelectItem, Toggle, Slider, cn } from '@/components/ui';
+import { TEXT_MODEL_OPTIONS } from '@/lib/ai/models';
 
 const FORMAT_OPTS = ['Social post', 'Carousel', 'Story', 'Short video', 'LinkedIn post', 'X thread'];
 const AUDIENCE_OPTS = ['Brand default', 'Core audience', 'New followers', 'Past customers'];
@@ -15,9 +19,7 @@ const TONE_OPTS = ['Brand voice', 'Warm', 'Bold', 'Professional', 'Playful'];
 const LANG_OPTS = ['SQ', 'EN', 'SQ + EN'];
 const CTA_OPTS = ['Soft ask', 'Direct', 'Link in bio', 'Comment bait'];
 const LENGTH_OPTS = ['Short', 'Medium', 'Long'];
-// Only Anthropic models are wired in V1 — listing others here would silently
-// fall back and mislead the user about what generated their content.
-const MODEL_OPTS = ['Claude Sonnet 4.5', 'Claude Opus 4.5'];
+const MODEL_OPTS = TEXT_MODEL_OPTIONS;
 
 const CAMPAIGN_OPTS: Record<string, string[]> = {
   vento: ['None', 'July Roast Drop'],
@@ -93,6 +95,7 @@ export function InputsPanel() {
   const generated = useStudioStore((s) => s.generated);
   const skill = useStudioStore((s) => s.skill);
   const clientFeedback = useStudioStore((s) => s.clientFeedback);
+  const attachments = useStudioStore((s) => s.attachments);
 
   const setField = useStudioStore((s) => s.setField);
   const setBiz = useStudioStore((s) => s.setBiz);
@@ -121,8 +124,58 @@ export function InputsPanel() {
     { label: 'Model', value: model, options: MODEL_OPTS, onChange: (v) => setField({ model: v }) },
   ];
 
-  function handleAttach() {
-    useAppStore.getState().showToast('Attached — AI will use it as context');
+  function handleAttach(kind: string) {
+    if (kind === '+ Image' || kind === '+ Video') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = kind === '+ Video' ? 'video/*' : 'image/*';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const userId = useMediaStore.getState().userId;
+        const bizId = useStudioStore.getState().biz;
+        if (!userId || !bizId) {
+          useAppStore.getState().showToast('Sign in and select a business first');
+          return;
+        }
+        try {
+          const client = createBrowserClient();
+          const id = `att${Date.now()}`;
+          const { storagePath, url } = await uploadMediaFile(client, file, userId, id);
+          const media = {
+            id,
+            biz: bizId as BizId,
+            kind: file.type.startsWith('video/') ? 'Video' : 'Image',
+            title: file.name.replace(/\.[a-z0-9]+$/i, ''),
+            tag: 'attachment',
+            url,
+            storagePath,
+          };
+          await useMediaStore.getState().addMedia(media, {
+            mime: file.type,
+            sizeBytes: file.size,
+          });
+          useStudioStore.getState().attachMedia(media);
+        } catch {
+          useAppStore.getState().showToast('Could not attach file');
+        }
+      };
+      input.click();
+      return;
+    }
+    if (kind === '+ URL') {
+      const url = window.prompt('Paste a URL to use as context');
+      if (!url?.trim()) return;
+      useStudioStore.getState().setField({
+        attachments: [
+          ...useStudioStore.getState().attachments,
+          { kind: 'URL', url: url.trim(), note: url.trim() },
+        ],
+      });
+      useAppStore.getState().showToast('URL attached as context');
+      return;
+    }
+    useAppStore.getState().showToast('Voice attach — paste a transcript via the prompt for now');
   }
 
   return (
@@ -193,12 +246,17 @@ export function InputsPanel() {
             <button
               key={label}
               type="button"
-              onClick={handleAttach}
+              onClick={() => handleAttach(label)}
               className="rounded-full border border-dashed border-[var(--ink-faint)] px-2 py-[3px] transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
               {label}
             </button>
           ))}
+          {attachments.length > 0 ? (
+            <span className="text-[10px] text-[var(--accent)] font-semibold">
+              {attachments.length} attached
+            </span>
+          ) : null}
         </div>
       </div>
 

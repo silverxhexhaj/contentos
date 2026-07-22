@@ -172,7 +172,7 @@ export async function POST(req: Request) {
     }
 
     const client = createClient();
-    const model = resolveModel('');
+    const model = resolveModel('').modelId;
 
     const response = await client.messages.create({
       model,

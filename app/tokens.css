@@ -28,6 +28,10 @@
   --status-progress-c: #7c3aed;
   --status-ready-bg: #eaf1fb;
   --status-ready-c: #2b5fb8;
+  --status-approval-bg: #fdf1e3;
+  --status-approval-c: #c2620b;
+  --status-approved-bg: #e6f4f1;
+  --status-approved-c: #0f766e;
   --status-scheduled-bg: #e3f0f0;
   --status-scheduled-c: #0b7e85;
   --status-published-bg: #e9f6ee;
@@ -76,6 +80,10 @@
   --status-progress-c: #a78bfa;
   --status-ready-bg: #182437;
   --status-ready-c: #6ba3f2;
+  --status-approval-bg: #2a2114;
+  --status-approval-c: #f0a05a;
+  --status-approved-bg: #142824;
+  --status-approved-c: #2dd4bf;
   --status-scheduled-bg: #142726;
   --status-scheduled-c: #4fd1c5;
   --status-published-bg: #142a1c;

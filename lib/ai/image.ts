@@ -1,19 +1,17 @@
-// Image generation provider — Google Gemini "Nano Banana"
-// (gemini-2.5-flash-image). Kept as its own module behind a small interface so
-// a second provider (e.g. OpenAI gpt-image-1) can be added post-launch without
-// touching the route or the studio store.
+// Image generation — Gemini and/or OpenAI gpt-image-1.
 
 import { GoogleGenAI } from '@google/genai';
-import type { GenerateRequest } from '@/lib/ai/types';
 import type { SeedBusiness } from '@/lib/seed/types';
+import {
+  GEMINI_IMAGE_MODEL,
+  OPENAI_IMAGE_MODEL,
+  resolveImageProvider,
+  type ImageProvider,
+} from '@/lib/ai/models';
+import { openAIGenerateImage, OPENAI_IMAGE_COST_USD } from '@/lib/ai/openai';
 
-const IMAGE_MODEL = 'gemini-2.5-flash-image';
-
-// Flat per-image cost estimate (USD) for the daily budget ledger. Nano Banana
-// bills per generated image; keep in sync with pricing.
 export const IMAGE_COST_USD = 0.04;
 
-/** Studio ratio chips → Gemini aspect-ratio strings (all natively supported). */
 const RATIO_MAP: Record<string, string> = {
   '1:1': '1:1',
   '4:5': '4:5',
@@ -25,35 +23,40 @@ export function hasGeminiKey(): boolean {
 }
 
 export interface GenerateImageParams {
-  brand?: SeedBusiness;
+  brand?: SeedBusiness & {
+    logoUrl?: string;
+    visualKit?: {
+      photographyStyle?: string;
+      artDirection?: string;
+      bannedPatterns?: string[];
+    };
+  };
   businessId: string;
   ratio: string;
-  /** The generated hook, used as the visual subject when present. */
   hook?: string;
-  /** The current caption, for additional visual context. */
   caption?: string;
-  /** The studio idea prompt. */
   prompt?: string;
   format?: string;
+  imageBrief?: string;
+  referenceUrls?: string[];
+  variantCount?: number;
+  /** Preferred image provider (`gemini` | `openai`). */
+  provider?: ImageProvider | string | null;
 }
 
 export interface GeneratedImage {
   base64: string;
   mimeType: string;
+  concept?: string;
 }
 
-/**
- * Composes an on-brand image prompt from the business's visual identity plus
- * the current hook/caption, so the user gets a relevant image without writing
- * a separate image prompt.
- */
-function composeImagePrompt(params: GenerateImageParams): string {
-  const { brand, hook, caption, prompt, format } = params;
+export function composeImagePrompt(params: GenerateImageParams, conceptAngle?: string): string {
+  const { brand, hook, caption, prompt, format, imageBrief } = params;
   const lines: string[] = [];
 
   lines.push(
     'Generate a high-quality, professional social media image for a brand post. ' +
-      'No text, letters, watermarks, or logos in the image — clean visual only.'
+      'No text, letters, watermarks, or logos in the image — clean visual only unless art direction says otherwise.'
   );
 
   if (brand) {
@@ -66,6 +69,22 @@ function composeImagePrompt(params: GenerateImageParams): string {
     } else if (brand.color) {
       lines.push(`Accent color: ${brand.color}.`);
     }
+    const kit = brand.visualKit;
+    if (kit?.photographyStyle) lines.push(`Photography style: ${kit.photographyStyle}`);
+    if (kit?.artDirection) lines.push(`Art direction: ${kit.artDirection}`);
+    if (kit?.bannedPatterns?.length) {
+      lines.push(`Avoid: ${kit.bannedPatterns.join(', ')}.`);
+    }
+  }
+
+  if (imageBrief?.trim()) {
+    lines.push('');
+    lines.push(`Art direction override from the creator: ${imageBrief.trim()}`);
+  }
+
+  if (conceptAngle) {
+    lines.push('');
+    lines.push(`Concept angle for this variant: ${conceptAngle}`);
   }
 
   const subject = (hook || prompt || caption || '').trim();
@@ -79,6 +98,13 @@ function composeImagePrompt(params: GenerateImageParams): string {
     lines.push(`Intended for a ${format}. Compose it to work well cropped for social feeds.`);
   }
 
+  if (params.referenceUrls?.length) {
+    lines.push('');
+    lines.push(
+      `Reference context available (${params.referenceUrls.length} asset(s)) — match product/brand look where relevant.`
+    );
+  }
+
   lines.push('');
   lines.push(
     'Photorealistic or tasteful editorial style, strong composition, natural lighting, ' +
@@ -88,33 +114,15 @@ function composeImagePrompt(params: GenerateImageParams): string {
   return lines.join('\n');
 }
 
-/** Builds the image prompt from a full GenerateRequest-style payload. */
-export function imagePromptFromRequest(req: GenerateRequest, hook?: string, caption?: string): string {
-  return composeImagePrompt({
-    brand: req.brand,
-    businessId: req.businessId,
-    ratio: '4:5',
-    hook,
-    caption,
-    prompt: req.prompt,
-    format: req.format,
-  });
-}
-
-/**
- * Generates one on-brand image via Nano Banana. Returns the raw base64 + mime.
- * Throws on API/config errors — callers decide how to surface them.
- */
-export async function generateBrandImage(params: GenerateImageParams): Promise<GeneratedImage> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error('GEMINI_API_KEY not configured');
-
-  const ai = new GoogleGenAI({ apiKey });
-  const aspectRatio = RATIO_MAP[params.ratio] ?? '1:1';
-
+async function generateOneGemini(
+  ai: GoogleGenAI,
+  prompt: string,
+  aspectRatio: string,
+  concept?: string
+): Promise<GeneratedImage> {
   const response = await ai.models.generateContent({
-    model: IMAGE_MODEL,
-    contents: composeImagePrompt(params),
+    model: GEMINI_IMAGE_MODEL,
+    contents: prompt,
     config: {
       responseModalities: ['IMAGE'],
       imageConfig: { aspectRatio },
@@ -125,9 +133,96 @@ export async function generateBrandImage(params: GenerateImageParams): Promise<G
   for (const part of parts) {
     const inline = part.inlineData;
     if (inline?.data) {
-      return { base64: inline.data, mimeType: inline.mimeType ?? 'image/png' };
+      return {
+        base64: inline.data,
+        mimeType: inline.mimeType ?? 'image/png',
+        concept,
+      };
+    }
+  }
+  throw new Error('No image returned from the model');
+}
+
+const VARIANT_ANGLES = [
+  'Hero product / primary subject, centered, premium lighting',
+  'Lifestyle context, environmental storytelling, softer depth of field',
+  'Graphic / editorial crop with bold negative space for overlays',
+  'Detail macro / texture-forward intimate frame',
+];
+
+/**
+ * Generates on-brand image(s). Returns primary + optional variants.
+ * Provider: `gemini` (default when available) or `openai` (gpt-image-1).
+ */
+export async function generateBrandImage(params: GenerateImageParams): Promise<{
+  primary: GeneratedImage;
+  variants: GeneratedImage[];
+  promptUsed: string;
+  provider: ImageProvider;
+  model: string;
+  costUsd: number;
+}> {
+  const provider = resolveImageProvider(params.provider);
+  if (!provider) throw new Error('No image provider configured');
+
+  const aspectRatio = RATIO_MAP[params.ratio] ?? '1:1';
+  const count = Math.max(1, Math.min(4, params.variantCount ?? 1));
+  const promptUsed = composeImagePrompt(params, VARIANT_ANGLES[0]);
+
+  if (provider === 'openai') {
+    const primary = await openAIGenerateImage({
+      prompt: promptUsed,
+      ratio: params.ratio,
+      concept: VARIANT_ANGLES[0],
+    });
+    const variants: GeneratedImage[] = [];
+    for (let i = 1; i < count; i += 1) {
+      try {
+        const angle = VARIANT_ANGLES[i % VARIANT_ANGLES.length];
+        const prompt = composeImagePrompt(params, angle);
+        variants.push(
+          await openAIGenerateImage({ prompt, ratio: params.ratio, concept: angle })
+        );
+      } catch {
+        // best-effort extras
+      }
+    }
+    const imageCount = 1 + variants.length;
+    return {
+      primary,
+      variants,
+      promptUsed,
+      provider: 'openai',
+      model: OPENAI_IMAGE_MODEL,
+      costUsd: OPENAI_IMAGE_COST_USD * imageCount,
+    };
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY not configured');
+
+  const ai = new GoogleGenAI({ apiKey });
+  const primary = await generateOneGemini(ai, promptUsed, aspectRatio, VARIANT_ANGLES[0]);
+
+  const variants: GeneratedImage[] = [];
+  for (let i = 1; i < count; i += 1) {
+    try {
+      const angle = VARIANT_ANGLES[i % VARIANT_ANGLES.length];
+      const prompt = composeImagePrompt(params, angle);
+      const img = await generateOneGemini(ai, prompt, aspectRatio, angle);
+      variants.push(img);
+    } catch {
+      // best-effort extras
     }
   }
 
-  throw new Error('No image returned from the model');
+  const imageCount = 1 + variants.length;
+  return {
+    primary,
+    variants,
+    promptUsed,
+    provider: 'gemini',
+    model: GEMINI_IMAGE_MODEL,
+    costUsd: IMAGE_COST_USD * imageCount,
+  };
 }

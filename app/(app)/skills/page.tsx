@@ -6,7 +6,7 @@ import { SEED } from '@/lib/seed';
 import { useStudioStore } from '@/lib/store/studioStore';
 import { useAppStore } from '@/lib/store/appStore';
 import { useActiveBusinessId } from '@/lib/store/tenancy';
-import { Button, Chip, SearchInput } from '@/components/ui';
+import { Button, Chip, SearchInput, Modal } from '@/components/ui';
 import { WorkflowBanner } from '@/components/skills/WorkflowBanner';
 import { SkillCard } from '@/components/skills/SkillCard';
 
@@ -31,6 +31,10 @@ export default function SkillsPage() {
   const [skillSearch, setSkillSearch] = useState('');
   const [favOnly, setFavOnly] = useState(false);
   const [favs, setFavs] = useState<Record<string, boolean>>({ s1: true, s3: true, s7: true });
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customInstructions, setCustomInstructions] = useState('');
+  const [customFormat, setCustomFormat] = useState('Social post');
 
   const filtered = useMemo(() => {
     const q = skillSearch.trim().toLowerCase();
@@ -50,9 +54,23 @@ export default function SkillsPage() {
 
   const handleUse = (skillId: string, skillName: string) => {
     const format = FORMAT_BY_SKILL[skillId];
-    loadStudio({ skill: skillName, ...(format ? { format } : {}) });
+    const skillPromptHints: Record<string, string> = {
+      s1: 'Write viral hooks first — then pay them off in captions.',
+      s4: 'Produce a tight numbered X thread.',
+      s5: 'Build a carousel with cover hook and end CTA slides.',
+      s6: 'Create a short story-frame sequence.',
+      s7: 'Write a short-form video script with shot notes.',
+      s10: 'Prioritize a researched hashtag set.',
+    };
+    loadStudio({
+      skill: skillName,
+      ...(format ? { format } : {}),
+      ...(skillPromptHints[skillId]
+        ? { prompt: useStudioStore.getState().prompt || skillPromptHints[skillId] }
+        : {}),
+    });
     router.push('/create');
-    showToast('Skill loaded — describe your topic and generate');
+    showToast(`${skillName} loaded — describe your topic and generate`);
   };
 
   const handleRunWorkflow = () => {
@@ -61,14 +79,36 @@ export default function SkillsPage() {
       return;
     }
     loadStudio({
-      skill: 'Workflow · 3 skills',
+      skill: 'Content Repurposer',
       format: 'Social post',
-      plats: ['ig'],
+      plats: ['ig', 'li', 'x'],
       biz: activeBusinessId,
+      prompt:
+        useStudioStore.getState().prompt ||
+        'Repurpose one strong idea across Instagram, LinkedIn, and X with distinct platform variants.',
       generate: true,
     });
     router.push('/create');
-    showToast('Running: Hooks → Caption → Hashtags');
+    showToast('Running workflow: Hooks → multi-platform captions → hashtags');
+  };
+
+  const saveCustomSkill = () => {
+    const name = customName.trim() || 'Custom skill';
+    const instructions = customInstructions.trim();
+    if (!instructions) {
+      showToast('Add instructions for the custom skill');
+      return;
+    }
+    loadStudio({
+      skill: name,
+      format: customFormat,
+      prompt: useStudioStore.getState().prompt || instructions,
+    });
+    setCustomOpen(false);
+    setCustomName('');
+    setCustomInstructions('');
+    router.push('/create');
+    showToast(`${name} loaded in Studio`);
   };
 
   return (
@@ -86,13 +126,7 @@ export default function SkillsPage() {
           <Chip active={favOnly} onClick={() => setFavOnly((v) => !v)}>
             ★ Favorites
           </Chip>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() =>
-              showToast('Custom skill builder — name it, add instructions, save')
-            }
-          >
+          <Button variant="primary" size="sm" onClick={() => setCustomOpen(true)}>
             + New skill
           </Button>
         </div>
@@ -125,6 +159,62 @@ export default function SkillsPage() {
           ))}
         </div>
       </div>
+
+      <Modal open={customOpen} onOpenChange={setCustomOpen} title="Custom skill">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 2px 8px' }}>
+          <input
+            value={customName}
+            onChange={(e) => setCustomName(e.target.value)}
+            placeholder="Skill name"
+            style={{
+              fontSize: 13,
+              padding: '8px 10px',
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+            }}
+          />
+          <select
+            value={customFormat}
+            onChange={(e) => setCustomFormat(e.target.value)}
+            style={{
+              fontSize: 12,
+              padding: '8px 10px',
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+            }}
+          >
+            {['Social post', 'Carousel', 'Story', 'X thread', 'Short video', 'LinkedIn post'].map(
+              (f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              )
+            )}
+          </select>
+          <textarea
+            value={customInstructions}
+            onChange={(e) => setCustomInstructions(e.target.value)}
+            placeholder="Instructions the model should follow…"
+            rows={5}
+            style={{
+              fontSize: 12.5,
+              lineHeight: 1.5,
+              padding: 10,
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+              resize: 'vertical',
+            }}
+          />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button size="sm" variant="ghost" onClick={() => setCustomOpen(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={saveCustomSkill}>
+              Load in Studio
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

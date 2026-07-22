@@ -282,7 +282,7 @@ export async function POST(req: Request) {
     const siteText = body.website ? await fetchSiteText(body.website) : null;
 
     const client = createClient();
-    const model = resolveModel(''); // default model — this is a setup task, not user-selected
+    const model = resolveModel('').modelId; // default model — this is a setup task, not user-selected
     const system = buildSystemPrompt(body, siteText);
 
     const response = await client.messages.create({

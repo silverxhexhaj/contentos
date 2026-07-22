@@ -35,6 +35,9 @@ import FilterRow from '@/components/calendar/FilterRow';
 import MonthGrid from '@/components/calendar/MonthGrid';
 import WeekView from '@/components/calendar/WeekView';
 import UnscheduledSidebar from '@/components/calendar/UnscheduledSidebar';
+import PlanWeekPreview, {
+  type PreviewPost,
+} from '@/components/calendar/PlanWeekPreview';
 
 const ON_CAL: StatusId[] = ['scheduled', 'published', 'ready', 'progress', 'approval', 'approved'];
 const UNSCHED: StatusId[] = ['draft', 'idea', 'failed'];
@@ -53,6 +56,9 @@ export default function CalendarPage() {
   const loadStudio = useStudioStore((s) => s.loadStudio);
   const showToast = useAppStore((s) => s.showToast);
   const activeBusinessId = useActiveBusinessId();
+  const brandName = useBusinessStore((s) =>
+    activeBusinessId ? s.businesses[activeBusinessId]?.name || 'Brand' : 'Brand'
+  );
 
   const now = new Date();
   const [view, setView] = useState<CalView>('month');
@@ -64,6 +70,8 @@ export default function CalendarPage() {
   const [calPlats, setCalPlats] = useState<Set<PlatformId>>(new Set());
   const [best, setBest] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [approvingPlan, setApprovingPlan] = useState(false);
+  const [planPreview, setPlanPreview] = useState<PreviewPost[] | null>(null);
   const [filterBiz, setFilterBiz] = useState(activeBusinessId);
 
   if (filterBiz !== activeBusinessId) {
@@ -198,9 +206,35 @@ export default function CalendarPage() {
       }
       if (data.error || !data.posts.length) throw new Error('failed');
 
-      const addPost = usePostsStore.getState().addPost;
+      setPlanPreview(
+        (data.posts as PlannedPost[]).map((p) => ({
+          ...p,
+          included: true,
+        }))
+      );
+      showToast(`Preview ready — review ${data.posts.length} posts before adding`);
+    } catch {
+      showToast('Could not plan the week — try again');
+    } finally {
+      setPlanning(false);
+    }
+  };
 
-      for (const p of data.posts as PlannedPost[]) {
+  const approvePlan = async () => {
+    if (!planPreview || approvingPlan) return;
+    const targetBiz = activeBusinessId;
+    if (!targetBiz) return;
+    const brand = useBusinessStore.getState().businesses[targetBiz];
+    if (!brand) return;
+
+    const tomorrow = addDays(new Date(), 1);
+    const selected = planPreview.filter((p) => p.included);
+    if (!selected.length) return;
+
+    setApprovingPlan(true);
+    try {
+      const addPost = usePostsStore.getState().addPost;
+      for (const p of selected) {
         const scheduled = addDays(tomorrow, Math.max(0, Math.min(6, p.dayOffset ?? 0)));
         const post: SeedPost = {
           id: `p_${Math.random().toString(36).slice(2, 10)}`,
@@ -225,11 +259,12 @@ export default function CalendarPage() {
       setWeekStart(startOfWeekMonday(tomorrow));
       setCursor({ year: tomorrow.getFullYear(), month: tomorrow.getMonth() + 1 });
       setView('week');
-      showToast(`Planned ${data.posts.length} posts for ${brand.name} — review them on the calendar`);
+      setPlanPreview(null);
+      showToast(`Added ${selected.length} posts for ${brand.name}`);
     } catch {
-      showToast('Could not plan the week — try again');
+      showToast('Could not add planned posts');
     } finally {
-      setPlanning(false);
+      setApprovingPlan(false);
     }
   };
 
@@ -307,6 +342,17 @@ export default function CalendarPage() {
           <UnscheduledSidebar posts={unsched} onOpenPost={openDrawer} onNewDraft={() => newPost()} />
         </div>
       </DndContext>
+
+      {planPreview ? (
+        <PlanWeekPreview
+          posts={planPreview}
+          brandName={brandName}
+          busy={approvingPlan}
+          onChange={setPlanPreview}
+          onCancel={() => setPlanPreview(null)}
+          onApprove={() => void approvePlan()}
+        />
+      ) : null}
     </div>
   );
 }
