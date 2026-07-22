@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptToken } from '@/lib/crypto/tokenCipher';
 import { publishLinkedInPost } from '@/lib/publish/linkedin';
+import { publishXPost } from '@/lib/publish/x';
 
 /**
  * Shared per-platform publish step, extracted from the manual publish route
@@ -128,6 +129,31 @@ export async function publishToPlatform(
       id: job?.id,
       error: result.error,
     };
+  }
+
+  // X (Twitter) API v2 — posts as the authenticated user (OAuth 2.0 tweet.write)
+  if (platform === 'x') {
+    const fullCaption = [caption, (hashtags || []).join(' ')].filter(Boolean).join('\n\n');
+
+    const result = await publishXPost({
+      accessToken: decryptToken(account.access_token_enc),
+      text: fullCaption,
+    });
+
+    await svc
+      .from('publish_job')
+      .update({
+        status: result.ok ? 'published' : 'failed',
+        provider_ref: result.providerRef ?? null,
+        error: result.error ?? null,
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', job?.id);
+
+    if (result.ok) {
+      return { platform, status: 'published', id: job?.id, providerRef: result.providerRef };
+    }
+    return { platform, status: 'failed', id: job?.id, error: result.error };
   }
 
   // Other platforms: job queued for future adapters
