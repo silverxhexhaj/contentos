@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     const runs = await runEnabledRituals(supabase, user.id, {
       type: body.type,
       biz: body.biz,
+      userEmail: user.email ?? undefined,
     });
     return NextResponse.json({ runs });
   } catch {

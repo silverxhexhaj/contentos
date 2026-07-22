@@ -7,11 +7,14 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBusinesses, getPosts, postRowToApp, upsertPost } from '@/lib/db/queries';
-import { dateKeyFromDate } from '@/lib/posts/dates';
+import { addDays, dateKeyFromDate } from '@/lib/posts/dates';
 import type { SeedPost } from '@/lib/seed/types';
 import { adaptCaption } from '@/lib/ai/adaptCaption';
+import { hasEmail, sendEmail } from '@/lib/notify/email';
 import { isRitualAvailable, ritualDefinition } from '@/lib/rituals/registry';
 import { planRepurpose } from '@/lib/rituals/handlers/repurposeWinners';
+import { buildWeeklyDigest } from '@/lib/rituals/handlers/weeklyAnalytics';
+import { buildMorningBrief } from '@/lib/rituals/handlers/morningBrief';
 import {
   insertRitualRun,
   listRituals,
@@ -29,6 +32,8 @@ export interface RitualHandlerContext {
   userId: string;
   /** Configured business slug; '' means account-level (run all businesses). */
   biz: string;
+  /** Recipient for best-effort email notifications; absent when unknown (e.g. cron). */
+  userEmail?: string;
 }
 
 export type RitualHandler = (ctx: RitualHandlerContext) => Promise<RitualResult>;
@@ -102,8 +107,95 @@ export async function runRepurposeWinners(ctx: RitualHandlerContext): Promise<Ri
   };
 }
 
+/**
+ * Weekly digest of what published and what's coming up. Account-level ('')
+ * aggregates across every business the user owns. Emails best-effort when
+ * `ctx.userEmail` is known and Resend is configured — the `ritual_run` row
+ * (via `summary`) is the guaranteed output either way.
+ */
+export async function runWeeklyAnalytics(ctx: RitualHandlerContext): Promise<RitualResult> {
+  const { supabase, biz, userEmail } = ctx;
+
+  const bizList: string[] = biz ? [biz] : (await getBusinesses(supabase)).map((b) => b.slug);
+  if (bizList.length === 0) {
+    return { status: 'noop', summary: 'No businesses to report on.', detail: {} };
+  }
+
+  const posts: SeedPost[] = (await getPosts(supabase)).map(postRowToApp);
+  const now = new Date();
+  const digest = buildWeeklyDigest(posts, biz, now);
+
+  // Same 7-day-back / 7-day-forward windows buildWeeklyDigest uses internally —
+  // "nothing to report" means neither window has anything for this scope.
+  const windowStart = dateKeyFromDate(addDays(now, -6));
+  const windowEnd = dateKeyFromDate(now);
+  const nextStart = dateKeyFromDate(addDays(now, 1));
+  const nextEnd = dateKeyFromDate(addDays(now, 7));
+  const hasActivity = posts.some((p) => {
+    if (biz !== '' && p.biz !== biz) return false;
+    if (p.status === 'published' && p.day >= windowStart && p.day <= windowEnd) return true;
+    if (p.status === 'scheduled' && p.day >= nextStart && p.day <= nextEnd) return true;
+    return false;
+  });
+  if (!hasActivity) {
+    return { status: 'noop', summary: 'Nothing to report this week.', detail: {} };
+  }
+
+  let emailed = false;
+  if (userEmail && hasEmail()) {
+    const result = await sendEmail({
+      to: userEmail,
+      subject: digest.subject,
+      html: digest.html,
+      text: digest.text,
+    });
+    emailed = result.sent;
+  }
+
+  return { status: 'ok', summary: digest.summaryLine, detail: { emailed } };
+}
+
+/**
+ * Today's schedule + pending reviews, every morning. Account-level ('')
+ * aggregates across every business the user owns. Emails best-effort when
+ * `ctx.userEmail` is known and Resend is configured — the `ritual_run` row
+ * (via `summary`) is the guaranteed output either way.
+ */
+export async function runMorningBrief(ctx: RitualHandlerContext): Promise<RitualResult> {
+  const { supabase, biz, userEmail } = ctx;
+
+  const posts: SeedPost[] = (await getPosts(supabase)).map(postRowToApp);
+  const now = new Date();
+  const digest = buildMorningBrief(posts, biz, now);
+
+  const todayKey = dateKeyFromDate(now);
+  const hasActivity = posts.some(
+    (p) =>
+      (biz === '' || p.biz === biz) &&
+      ((p.status === 'scheduled' && p.day === todayKey) || p.status === 'approval')
+  );
+  if (!hasActivity) {
+    return { status: 'noop', summary: 'Nothing to report this morning.', detail: {} };
+  }
+
+  let emailed = false;
+  if (userEmail && hasEmail()) {
+    const result = await sendEmail({
+      to: userEmail,
+      subject: digest.subject,
+      html: digest.html,
+      text: digest.text,
+    });
+    emailed = result.sent;
+  }
+
+  return { status: 'ok', summary: digest.summaryLine, detail: { emailed } };
+}
+
 export const RITUAL_HANDLERS: Record<string, RitualHandler> = {
   'repurpose-winners': runRepurposeWinners,
+  'weekly-analytics': runWeeklyAnalytics,
+  'morning-brief': runMorningBrief,
 };
 
 export interface RunEnabledOptions {
@@ -111,6 +203,8 @@ export interface RunEnabledOptions {
   type?: string;
   /** Scope to this business slug. */
   biz?: string;
+  /** Recipient for best-effort email notifications; threaded into each handler's ctx. */
+  userEmail?: string;
   /** Override handlers (test seam). */
   handlers?: Record<string, RitualHandler>;
 }
@@ -150,7 +244,7 @@ export async function runEnabledRituals(
 
     let result: RitualResult;
     try {
-      result = await handler({ supabase, userId, biz: target.biz });
+      result = await handler({ supabase, userId, biz: target.biz, userEmail: opts.userEmail });
     } catch (err) {
       result = {
         status: 'failed',

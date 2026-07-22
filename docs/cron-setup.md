@@ -62,3 +62,32 @@ logs a one-line summary (no secrets, no post content).
 
 Both `GET` and `POST` are accepted — Vercel Cron invokes cron routes with
 `GET`; `POST` is available for manual/curl triggering during setup.
+
+## Ritual email notifications (Resend, optional)
+
+Two rituals — **Weekly Analytics** and **Morning Brief** — are runnable from
+the Rituals page ("Run now" or, once enabled, on cron) alongside **Repurpose
+Winners**. Each always writes a `ritual_run` row with a plain-language
+summary (visible in the System Activity log) regardless of email
+configuration; email is a bonus on top of that guaranteed in-app output.
+
+| Var | Purpose |
+| --- | --- |
+| `RESEND_API_KEY` | API key from [resend.com](https://resend.com) — `POST https://api.resend.com/emails`. |
+| `EMAIL_FROM` | Verified "from" address/domain for outgoing ritual emails. |
+
+Same gated pattern as `CRON_SECRET` above:
+
+- Either var unset → `lib/notify/email.ts#hasEmail()` is `false`. Rituals run
+  normally and still log to System Activity; `sendEmail` is skipped
+  entirely — no network call is attempted, and the ritual's `detail.emailed`
+  is `false`.
+- Both vars set → after a "Run now" (or cron) execution produces something to
+  report, the handler best-effort emails the digest to the requesting user's
+  account email via the Resend REST API. A failed send (network error,
+  non-2xx response) is caught and never throws — the `ritual_run` row is
+  already recorded either way, so the in-app record is unaffected.
+
+No new npm dependency was added — `lib/notify/email.ts` calls the Resend
+REST API directly via `fetch`. Email addresses and message bodies are never
+logged.

@@ -18,20 +18,19 @@ export const RITUAL_DEFINITIONS: RitualDefinition[] = [
     description: 'Turns your best post into a fresh draft for another platform.',
     available: true,
   },
-  // Clearly-marked coming-soon entries (available: false):
   {
     type: 'weekly-analytics',
     label: 'Weekly Analytics',
     group: 'Cross-platform',
     description: 'A weekly digest of what published and what worked.',
-    available: false,
+    available: true,
   },
   {
     type: 'morning-brief',
     label: 'Morning Brief',
     group: 'Daily',
     description: 'A morning summary of today’s schedule and pending reviews.',
-    available: false,
+    available: true,
   },
 ];
 

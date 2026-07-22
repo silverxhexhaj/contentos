@@ -115,10 +115,10 @@ describe('runEnabledRituals', () => {
     expect(runs[0].status).toBe('failed');
   });
 
-  it('skips unknown / coming-soon ritual types', async () => {
+  it('skips unknown ritual types and types with no registered handler', async () => {
     mockedListRituals.mockResolvedValue([
-      ritual({ type: 'weekly-analytics' }), // available: false
-      ritual({ type: 'made-up-type' }), // unknown
+      ritual({ type: 'made-up-type' }), // not in the registry — isRitualAvailable() is false
+      ritual({ type: 'weekly-analytics' }), // in the registry, but no handler passed below
     ]);
     const handler: RitualHandler = vi.fn();
 
