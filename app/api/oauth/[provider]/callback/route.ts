@@ -83,17 +83,19 @@ export async function GET(
       res.cookies.delete(`oauth_pkce_${provider}`);
       return res;
     };
+    // Diagnostic (no secrets): names the branch that aborted the connect.
+    const fail = (reason: string) => {
+      console.warn('[oauth callback]', provider, 'aborted:', reason);
+      return clearCookies(errorRedirect);
+    };
 
-    if (!code || !returnedState || !savedState || returnedState !== savedState) {
-      return clearCookies(errorRedirect);
-    }
-    if (!businessId) {
-      return clearCookies(errorRedirect);
-    }
+    if (!code) return fail('no_code');
+    if (!returnedState) return fail('no_returned_state');
+    if (!savedState) return fail('no_saved_state_cookie');
+    if (returnedState !== savedState) return fail('state_mismatch');
+    if (!businessId) return fail('no_business_cookie');
     // PKCE providers must have their verifier cookie present.
-    if (usesPkce(provider) && !codeVerifier) {
-      return clearCookies(errorRedirect);
-    }
+    if (usesPkce(provider) && !codeVerifier) return fail('no_pkce_verifier_cookie');
 
     const svc = createServiceClient();
 
@@ -104,13 +106,12 @@ export async function GET(
       .eq('user_id', auth.user.id)
       .eq('slug', businessId)
       .maybeSingle();
-    if (bizErr || !ownedBiz) {
-      return clearCookies(errorRedirect);
-    }
+    if (bizErr) return fail(`biz_lookup_error:${bizErr.code ?? 'unknown'}`);
+    if (!ownedBiz) return fail(`business_not_owned:${businessId}`);
 
     const token = await exchangeCode(provider, code, codeVerifier);
     if (!token.access_token) {
-      return clearCookies(errorRedirect);
+      return fail(`token_exchange:${token.error ?? 'no_access_token'}`);
     }
 
     const authorUrn =
@@ -153,12 +154,14 @@ async function exchangeCode(
   code: string,
   verifier: string | undefined
 ): Promise<TokenResponse> {
+  const id = clientId(provider) ?? '';
+  const secret = clientSecret(provider) ?? '';
+
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
     redirect_uri: redirectUri(provider),
-    client_id: clientId(provider) ?? '',
-    client_secret: clientSecret(provider) ?? '',
+    client_id: id,
   });
 
   if (usesPkce(provider) && verifier) {
@@ -166,14 +169,29 @@ async function exchangeCode(
     body.set('code_verifier', verifier);
   }
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+
+  if (provider === 'x') {
+    // X (Twitter) confidential clients MUST authenticate the token endpoint with
+    // HTTP Basic auth (client_id:client_secret) — not client_secret in the body.
+    headers.Authorization = `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`;
+  } else {
+    // LinkedIn uses client_secret_post (credentials in the body).
+    body.set('client_secret', secret);
+  }
+
   const res = await fetch(tokenEndpoint(provider), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers,
     body: body.toString(),
   });
 
   if (!res.ok) {
-    return { error: `token_endpoint_${res.status}` };
+    const detail = await res.text().catch(() => '');
+    // No secrets in the response body — safe to surface a trimmed hint for diagnostics.
+    return { error: `token_endpoint_${res.status}:${detail.slice(0, 200)}` };
   }
   return (await res.json()) as TokenResponse;
 }
