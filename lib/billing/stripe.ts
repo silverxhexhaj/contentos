@@ -71,41 +71,54 @@ export async function createCheckoutSession(args: {
 /**
  * Verify a Stripe webhook signature.
  *
- * Stripe's `Stripe-Signature` header is `t=<timestamp>,v1=<hex-hmac>,...`. The
- * expected signature is `HMAC-SHA256(secret, "<t>.<payload>")` as hex. Compared
- * in constant time via `timingSafeEqual` with an explicit length guard.
- * Returns false on any malformed header rather than throwing.
+ * Stripe's `Stripe-Signature` header is `t=<timestamp>,v1=<hex-hmac>,...` and
+ * may contain multiple `v1` values while two signing secrets are active
+ * during rotation. The expected signature is `HMAC-SHA256(secret,
+ * "<t>.<payload>")` as hex; each candidate `v1` is compared in constant time
+ * via `timingSafeEqual` with an explicit length guard, and a match against
+ * ANY candidate verifies the header. The timestamp must also be within a
+ * 5-minute tolerance of `nowSeconds` (defaults to the real current time,
+ * overridable for tests) to reject replayed requests. Returns false on any
+ * malformed / expired header rather than throwing.
  */
 export function verifyStripeSignature(
   payload: string,
   sigHeader: string,
-  secret: string
+  secret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): boolean {
   if (!payload || !sigHeader || !secret) return false;
 
   let timestamp: string | undefined;
-  let v1: string | undefined;
+  const v1Candidates: string[] = [];
   for (const part of sigHeader.split(',')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const value = part.slice(eq + 1).trim();
     if (key === 't') timestamp = value;
-    else if (key === 'v1') v1 = value;
+    else if (key === 'v1') v1Candidates.push(value);
   }
 
-  if (!timestamp || !v1) return false;
+  if (!timestamp || v1Candidates.length === 0) return false;
+
+  const t = Number(timestamp);
+  if (!Number.isFinite(t) || Math.abs(nowSeconds - t) > 300) return false;
 
   const expected = createHmac('sha256', secret)
     .update(`${timestamp}.${payload}`)
     .digest('hex');
+  const expectedBuf = Buffer.from(expected, 'hex');
 
-  // Length guard: timingSafeEqual throws on unequal-length buffers.
-  if (v1.length !== expected.length) return false;
-
-  try {
-    return timingSafeEqual(Buffer.from(v1, 'hex'), Buffer.from(expected, 'hex'));
-  } catch {
-    return false;
+  for (const v1 of v1Candidates) {
+    // Length guard: timingSafeEqual throws on unequal-length buffers.
+    if (v1.length !== expected.length) continue;
+    try {
+      if (timingSafeEqual(Buffer.from(v1, 'hex'), expectedBuf)) return true;
+    } catch {
+      continue;
+    }
   }
+
+  return false;
 }

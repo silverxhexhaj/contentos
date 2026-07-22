@@ -70,6 +70,10 @@ describe('verifyStripeSignature', () => {
   const secret = 'whsec_test_secret';
   const payload = JSON.stringify({ id: 'evt_1', type: 'checkout.session.completed' });
   const timestamp = '1700000000';
+  // Fixed reference "now" matching `timestamp` — existing vectors use a
+  // timestamp far in the past, so pass this explicitly to stay inside the
+  // 5-minute replay-tolerance window regardless of when the suite runs.
+  const nowSeconds = Number(timestamp);
 
   function signedHeader(ts: string, body: string): string {
     const sig = createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
@@ -78,40 +82,77 @@ describe('verifyStripeSignature', () => {
 
   it('returns true for a correctly computed signature (real HMAC vector)', () => {
     const header = signedHeader(timestamp, payload);
-    expect(verifyStripeSignature(payload, header, secret)).toBe(true);
+    expect(verifyStripeSignature(payload, header, secret, nowSeconds)).toBe(true);
   });
 
   it('returns false when the signature is tampered', () => {
     const good = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
     const tampered = good.slice(0, -1) + (good.endsWith('0') ? '1' : '0');
     const header = `t=${timestamp},v1=${tampered}`;
-    expect(verifyStripeSignature(payload, header, secret)).toBe(false);
+    expect(verifyStripeSignature(payload, header, secret, nowSeconds)).toBe(false);
   });
 
   it('returns false when the payload has been altered', () => {
     const header = signedHeader(timestamp, payload);
-    expect(verifyStripeSignature(payload + ' ', header, secret)).toBe(false);
+    expect(verifyStripeSignature(payload + ' ', header, secret, nowSeconds)).toBe(false);
   });
 
   it('returns false when signed with a different secret', () => {
     const header = signedHeader(timestamp, payload);
-    expect(verifyStripeSignature(payload, header, 'whsec_other')).toBe(false);
+    expect(verifyStripeSignature(payload, header, 'whsec_other', nowSeconds)).toBe(false);
   });
 
   it('returns false for a malformed header (missing v1)', () => {
-    expect(verifyStripeSignature(payload, `t=${timestamp}`, secret)).toBe(false);
+    expect(verifyStripeSignature(payload, `t=${timestamp}`, secret, nowSeconds)).toBe(false);
   });
 
   it('returns false for a malformed header (missing t)', () => {
     const sig = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
-    expect(verifyStripeSignature(payload, `v1=${sig}`, secret)).toBe(false);
+    expect(verifyStripeSignature(payload, `v1=${sig}`, secret, nowSeconds)).toBe(false);
   });
 
   it('returns false for an empty header', () => {
-    expect(verifyStripeSignature(payload, '', secret)).toBe(false);
+    expect(verifyStripeSignature(payload, '', secret, nowSeconds)).toBe(false);
   });
 
   it('returns false when v1 is not valid hex of the right length', () => {
-    expect(verifyStripeSignature(payload, `t=${timestamp},v1=nothex`, secret)).toBe(false);
+    expect(
+      verifyStripeSignature(payload, `t=${timestamp},v1=nothex`, secret, nowSeconds)
+    ).toBe(false);
+  });
+
+  it('returns true when one of multiple v1 signatures matches (secret rotation)', () => {
+    const good = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
+    const bogus = good.slice(0, -1) + (good.endsWith('0') ? '1' : '0');
+    // Bogus signature first, correct one second — any match should verify.
+    const header = `t=${timestamp},v1=${bogus},v1=${good}`;
+    expect(verifyStripeSignature(payload, header, secret, nowSeconds)).toBe(true);
+  });
+
+  it('returns false when none of multiple v1 signatures match', () => {
+    const good = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
+    const bogus1 = good.slice(0, -1) + (good.endsWith('0') ? '1' : '0');
+    const bogus2 = good.slice(0, -1) + (good.endsWith('a') ? 'b' : 'a');
+    const header = `t=${timestamp},v1=${bogus1},v1=${bogus2}`;
+    expect(verifyStripeSignature(payload, header, secret, nowSeconds)).toBe(false);
+  });
+
+  it('returns false when the timestamp is outside the 5-minute replay tolerance', () => {
+    const header = signedHeader(timestamp, payload);
+    const tooLate = nowSeconds + 301;
+    expect(verifyStripeSignature(payload, header, secret, tooLate)).toBe(false);
+  });
+
+  it('returns true when the timestamp is exactly at the 5-minute replay tolerance', () => {
+    const header = signedHeader(timestamp, payload);
+    const withinTolerance = nowSeconds + 300;
+    expect(verifyStripeSignature(payload, header, secret, withinTolerance)).toBe(true);
+  });
+
+  it('returns false for a malformed timestamp', () => {
+    const sig = createHmac('sha256', secret).update(`not-a-number.${payload}`).digest('hex');
+    expect(
+      verifyStripeSignature(payload, `t=not-a-number,v1=${sig}`, secret, nowSeconds)
+    ).toBe(false);
   });
 });

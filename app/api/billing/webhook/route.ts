@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/db/supabase';
 import { verifyStripeSignature } from '@/lib/billing/stripe';
+import { isMissingTableError } from '@/lib/billing/usage';
 
 // node:crypto (signature verify) + service-role client — Node runtime only.
 export const runtime = 'nodejs';
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
       case 'checkout.session.completed': {
         const userId = object.client_reference_id;
         if (userId) {
-          await supabase.from('subscription').upsert(
+          const { error } = await supabase.from('subscription').upsert(
             {
               user_id: userId,
               plan: 'pro',
@@ -84,6 +85,7 @@ export async function POST(req: Request) {
             },
             { onConflict: 'user_id' }
           );
+          if (error && !isMissingTableError(error)) throw error;
         }
         break;
       }
@@ -96,7 +98,7 @@ export async function POST(req: Request) {
           const status = object.status ?? '';
           const isDeleted = event.type === 'customer.subscription.deleted';
           const plan = !isDeleted && ACTIVE_STATUSES.has(status) ? 'pro' : 'free';
-          await supabase
+          const { error } = await supabase
             .from('subscription')
             .update({
               plan,
@@ -106,6 +108,7 @@ export async function POST(req: Request) {
               updated_at: new Date().toISOString(),
             })
             .eq('stripe_customer_id', customerId);
+          if (error && !isMissingTableError(error)) throw error;
         }
         break;
       }
@@ -114,10 +117,17 @@ export async function POST(req: Request) {
         // Unhandled event types are acknowledged so Stripe stops retrying.
         break;
     }
-  } catch {
-    // Swallow DB errors (e.g. migration 0011 not applied) — acknowledge receipt
-    // so Stripe doesn't hammer retries; nothing sensitive is logged.
-    return NextResponse.json({ received: true });
+  } catch (error) {
+    if (isMissingTableError(error as { code?: string } | null)) {
+      // Migration 0011 not applied yet — acknowledge receipt so Stripe doesn't
+      // hammer retries for a table that simply doesn't exist. Nothing sensitive
+      // is logged.
+      return NextResponse.json({ received: true });
+    }
+    // Any other failure (transient DB error, network blip, etc.) — return 500
+    // so Stripe retries the event instead of a paying customer silently
+    // staying on `free`. Never log the payload.
+    return NextResponse.json({ error: 'processing failed' }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });

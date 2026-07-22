@@ -20,7 +20,7 @@ export interface UsageSummary {
 }
 
 /** "Relation does not exist" — Postgres 42P01; PostgREST schema-cache misses. */
-function isMissingTableError(error: { code?: string } | null): boolean {
+export function isMissingTableError(error: { code?: string } | null): boolean {
   return (
     error?.code === '42P01' ||
     error?.code === 'PGRST205' ||
