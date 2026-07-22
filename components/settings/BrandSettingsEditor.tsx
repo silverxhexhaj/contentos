@@ -130,6 +130,8 @@ export default function BrandSettingsEditor() {
           <VisualIdentityCard bizId={setBiz} />
           <ToneOfVoiceCard bizId={setBiz} />
           <VoiceExamplesCard bizId={setBiz} />
+          <StandingInstructionsCard bizId={setBiz} />
+          <BrandContextCard bizId={setBiz} />
           <AudienceCard bizId={setBiz} />
         </div>
 
@@ -557,6 +559,125 @@ function VoiceExamplesCard({ bizId }: { bizId: BizId }) {
         + Add example post
       </button>
     </Card>
+  );
+}
+
+const MAX_INSTRUCTIONS = 15;
+
+function StandingInstructionsCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const instructions = biz.instructions ?? [];
+  const setInstruction = (idx: number, value: string) =>
+    updateBusiness(bizId, {
+      instructions: instructions.map((r, i) => (i === idx ? value : r)),
+    });
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 6 }}>
+        <Eyebrow>Standing instructions</Eyebrow>
+        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
+          {instructions.length} / {MAX_INSTRUCTIONS} rules
+        </span>
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Non-negotiable rules the AI applies to every generation — e.g. &ldquo;post Mon/Wed/Fri
+        only&rdquo;, &ldquo;never use emojis&rdquo;, &ldquo;keep hooks to one line&rdquo;.
+      </div>
+      {instructions.map((rule, idx) => (
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+          <input
+            value={rule}
+            onChange={(e) => setInstruction(idx, e.target.value)}
+            placeholder="e.g. never use emojis"
+            style={{ ...smallInput, flex: 1 }}
+          />
+          <button
+            onClick={() => updateBusiness(bizId, { instructions: instructions.filter((_, i) => i !== idx) })}
+            aria-label={`Remove rule ${idx + 1}`}
+            style={removeBtn}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      {instructions.length < MAX_INSTRUCTIONS && (
+        <button
+          onClick={() => updateBusiness(bizId, { instructions: [...instructions, ''] })}
+          style={addBtn}
+        >
+          + Add rule
+        </button>
+      )}
+    </Card>
+  );
+}
+
+const MAX_CONTEXT_NOTES = 50000;
+
+function BrandContextCard({ bizId }: { bizId: BizId }) {
+  const biz = useBusinessStore((s) => s.businesses[bizId]);
+  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+  if (!biz) return null;
+
+  const contextNotes = biz.contextNotes ?? '';
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 6 }}>
+        <Eyebrow>Brand context</Eyebrow>
+        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
+          {contextNotes.length.toLocaleString()} / {MAX_CONTEXT_NOTES.toLocaleString()}
+        </span>
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
+        Everything the AI should know about this brand — history, products, quirks, things to
+        avoid. Appended to every generation&apos;s prompt.
+      </div>
+      <AutosaveAreaWithLimit
+        value={contextNotes}
+        maxLength={MAX_CONTEXT_NOTES}
+        onCommit={(next) => updateBusiness(bizId, { contextNotes: next })}
+        rows={8}
+        placeholder="Everything the AI should know about this brand…"
+      />
+    </Card>
+  );
+}
+
+/** Like AutosaveTextarea, but clamps to a max length before committing. */
+function AutosaveAreaWithLimit({
+  value,
+  onCommit,
+  rows,
+  placeholder,
+  maxLength,
+}: {
+  value: string;
+  onCommit: (next: string) => void;
+  rows?: number;
+  placeholder?: string;
+  maxLength: number;
+}) {
+  const [draft, setDraft] = React.useState(value);
+  const [lastValue, setLastValue] = React.useState(value);
+  if (value !== lastValue) {
+    setLastValue(value);
+    setDraft(value);
+  }
+  return (
+    <textarea
+      value={draft}
+      placeholder={placeholder}
+      maxLength={maxLength}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+      rows={rows}
+      style={textFieldStyle()}
+    />
   );
 }
 

@@ -202,6 +202,10 @@ export interface SeedBrandSettings {
    * the user enables client approval for this business.
    */
   shareToken?: string;
+  /** Standing rules applied to EVERY generation. One line each, max 15. */
+  instructions?: string[];
+  /** Free-text "everything the AI should know about this brand", max 50000 chars. */
+  contextNotes?: string;
   /** Brand logo public URL for visual grounding. */
   logoUrl?: string;
   /** Visual production kit. */

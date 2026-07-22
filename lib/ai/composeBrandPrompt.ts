@@ -147,6 +147,18 @@ export function composeBrandPrompt(req: GenerateRequest): string {
     'You are the on-brand content generator inside ContentOS. Produce a complete content package — not a generic caption.'
   );
 
+  const instructions = (biz.instructions ?? [])
+    .map((r) => r.trim())
+    .filter((r) => r.length > 0)
+    .slice(0, 15);
+  if (instructions.length) {
+    lines.push('');
+    lines.push(
+      'NON-NEGOTIABLE STANDING RULES (the brand set these — follow every one, on every generation):'
+    );
+    for (const rule of instructions) lines.push(`- ${rule}`);
+  }
+
   lines.push('');
   lines.push('BRAND IDENTITY:');
   lines.push(`- Name: ${biz.name}`);
@@ -174,6 +186,13 @@ export function composeBrandPrompt(req: GenerateRequest): string {
       lines.push(ex.trim());
     });
     lines.push('--- End of examples ---');
+  }
+
+  const contextNotes = biz.contextNotes?.trim();
+  if (contextNotes) {
+    lines.push('');
+    lines.push('BRAND CONTEXT (everything the brand told us about themselves):');
+    lines.push(contextNotes);
   }
 
   lines.push('');

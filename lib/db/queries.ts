@@ -67,6 +67,8 @@ interface BusinessRow {
   share_token: string | null;
   logo_url: string | null;
   visual_kit: Record<string, unknown>;
+  instructions: string[];
+  context_notes: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -158,6 +160,8 @@ function mapBusiness(row: BusinessRow): DbBusiness {
     shareToken: row.share_token,
     logoUrl: row.logo_url,
     visualKit: row.visual_kit ?? {},
+    instructions: row.instructions ?? [],
+    contextNotes: row.context_notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -266,6 +270,8 @@ export function businessRowToApp(row: DbBusiness): SeedBusiness {
     shareToken: row.shareToken ?? undefined,
     logoUrl: row.logoUrl ?? undefined,
     visualKit: (row.visualKit as SeedBusiness['visualKit']) ?? undefined,
+    instructions: row.instructions ?? [],
+    contextNotes: row.contextNotes ?? undefined,
   };
 }
 
@@ -307,6 +313,8 @@ export function appBusinessToRow(
     share_token: biz.shareToken ?? null,
     logo_url: biz.logoUrl ?? null,
     visual_kit: biz.visualKit ?? {},
+    instructions: biz.instructions ?? [],
+    context_notes: biz.contextNotes ?? null,
   };
 }
 
@@ -551,9 +559,9 @@ export async function upsertBusiness(
     .select("*")
     .single();
 
-  // Pre-0005 schema: retry without the new columns so existing brand-settings
-  // saves keep working (voice examples / review link won't persist until the
-  // migration is applied).
+  // Pre-0005/0008 schema: retry without the new columns so existing brand-settings
+  // saves keep working (voice examples / review link / standing instructions /
+  // brand context won't persist until the relevant migration is applied).
   if (isMissingColumnError(error)) {
     console.warn(
       "Supabase migration pending — saving business without newer brand columns."
@@ -563,6 +571,8 @@ export async function upsertBusiness(
       share_token: _token,
       logo_url: _logo,
       visual_kit: _kit,
+      instructions: _instructions,
+      context_notes: _contextNotes,
       ...legacyRow
     } = row;
     ({ data, error } = await client

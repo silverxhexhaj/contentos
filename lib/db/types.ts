@@ -115,6 +115,10 @@ export interface DbBusiness {
   shareToken: string | null;
   logoUrl: string | null;
   visualKit: Record<string, unknown>;
+  /** Standing rules applied to EVERY generation. */
+  instructions: string[];
+  /** Free-text "everything the AI should know about this brand". */
+  contextNotes: string | null;
 
   createdAt: string;
   updatedAt: string;
