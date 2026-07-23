@@ -63,6 +63,20 @@ export async function POST(req: Request) {
     }
 
     if (liveCount === 0) {
+      // A failed job means a connected account DID attempt to publish — saying
+      // "no live platform connections" would hide the real error (e.g. an
+      // expired token). Surface the first failure instead.
+      const firstFailure = jobs.find((j) => j.status === 'failed');
+      if (firstFailure) {
+        return NextResponse.json({
+          ok: true,
+          mode: 'live',
+          jobs,
+          message: `Publish to ${firstFailure.platform} failed — ${
+            firstFailure.error ?? 'unknown error'
+          }`,
+        });
+      }
       return NextResponse.json({
         ok: true,
         mode: 'export',
@@ -72,15 +86,26 @@ export async function POST(req: Request) {
       });
     }
 
-    const published = jobs.filter((j) => j.status === 'published').length;
+    const publishedJobs = jobs.filter((j) => j.status === 'published');
+    const failedJobs = jobs.filter((j) => j.status === 'failed');
+    const PLATFORM_LABEL: Record<string, string> = { li: 'LinkedIn', x: 'X' };
+    const label = (p: string) => PLATFORM_LABEL[p] ?? p;
+
+    let message =
+      publishedJobs.length > 0
+        ? `Published to ${publishedJobs.map((j) => label(j.platform)).join(', ')}`
+        : `Queued ${liveCount} publish job${liveCount > 1 ? 's' : ''}`;
+    if (failedJobs.length > 0) {
+      message += ` — ${failedJobs.map((j) => label(j.platform)).join(', ')} failed: ${
+        failedJobs[0].error ?? 'unknown error'
+      }`;
+    }
+
     return NextResponse.json({
       ok: true,
       mode: 'live',
       jobs,
-      message:
-        published > 0
-          ? `Published ${published} to LinkedIn`
-          : `Queued ${liveCount} publish job${liveCount > 1 ? 's' : ''}`,
+      message,
     });
   } catch (err) {
     console.error('[publish]', err);

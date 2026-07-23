@@ -330,8 +330,55 @@ async function persistPackageAndPosts(
     }));
   }
 
-  const posts = postsFromPackage(pkg, overrides);
   const postsStore = usePostsStore.getState();
+  const userId = postsStore.userId;
+  const client = userId ? createBrowserClient() : null;
+
+  // Persist the content_package FIRST. Each post carries a `package_id` foreign
+  // key to content_package(id), so inserting a post before its package row
+  // exists throws a foreign-key violation — surfaced to the user as "Could not
+  // save changes" and, because the throw propagates, it also aborts the publish
+  // that runs right after the save. When the package can't be saved (e.g. a
+  // pending migration), leave the link null instead of dangling: the column is
+  // `on delete set null`, so null is always a valid value for it.
+  let linkedPackageId: string | null = null;
+  if (userId && client) {
+    try {
+      const saved = await upsertContentPackage(
+        client,
+        {
+          id: pkg.id,
+          biz: pkg.biz,
+          title: pkg.title,
+          brief: pkg.brief,
+          format: pkg.format,
+          objective: pkg.objective,
+          audience: pkg.audience,
+          language: pkg.language,
+          tone: pkg.tone,
+          campaign: pkg.campaign,
+          status: pkg.status,
+          skill: pkg.skill,
+          platforms: pkg.platforms,
+          snapshot: pkg.snapshot,
+        },
+        userId
+      );
+      linkedPackageId = saved.id;
+      pkg.id = saved.id;
+      useStudioStore.setState({ packageId: saved.id });
+    } catch (err) {
+      console.warn('Package persist skipped (migration may be pending)', err);
+      linkedPackageId = null;
+    }
+  }
+
+  // Build posts AFTER the package is persisted so their `package_id` points at a
+  // real content_package row (or null when no package was saved).
+  const posts = postsFromPackage(pkg, overrides).map((post) => ({
+    ...post,
+    packageId: linkedPackageId ?? undefined,
+  }));
 
   // If editing a single existing post, update that platform's post and create siblings for others
   const existingId = state.editingPostId;
@@ -364,35 +411,14 @@ async function persistPackageAndPosts(
     }
   }
 
-  const userId = postsStore.userId;
-  if (userId) {
+  // Record the version + content items only after the posts exist, since
+  // content_item.post_id foreign-keys back to post(id).
+  if (userId && client && linkedPackageId) {
     try {
-      const client = createBrowserClient();
-      const saved = await upsertContentPackage(
-        client,
-        {
-          id: pkg.id,
-          biz: pkg.biz,
-          title: pkg.title,
-          brief: pkg.brief,
-          format: pkg.format,
-          objective: pkg.objective,
-          audience: pkg.audience,
-          language: pkg.language,
-          tone: pkg.tone,
-          campaign: pkg.campaign,
-          status: pkg.status,
-          skill: pkg.skill,
-          platforms: pkg.platforms,
-          snapshot: pkg.snapshot,
-        },
-        userId
-      );
-      await saveContentVersion(client, saved.id, userId, pkg.snapshot, 'save');
-      await upsertContentItems(client, saved.id, userId, pkg.snapshot.variants, postIds);
-      useStudioStore.setState({ packageId: saved.id });
+      await saveContentVersion(client, linkedPackageId, userId, pkg.snapshot, 'save');
+      await upsertContentItems(client, linkedPackageId, userId, pkg.snapshot.variants, postIds);
     } catch (err) {
-      console.warn('Package persist skipped (migration may be pending)', err);
+      console.warn('Content version/items persist skipped', err);
     }
   }
 }

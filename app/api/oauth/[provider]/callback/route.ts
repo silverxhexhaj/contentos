@@ -124,13 +124,16 @@ export async function GET(
       businessId,
       platform: PLATFORM_ID[provider],
       accessToken: token.access_token,
+      // Persist the refresh token (encrypted) + absolute expiry so the publish
+      // path can refresh just-in-time. X access tokens expire after 2 hours —
+      // without this, every publish after that window fails with 401.
+      refreshToken: token.refresh_token ?? null,
+      expiresInSeconds: token.expires_in ?? null,
       authorUrn,
       meta: {
         oauth: true,
         provider,
         expiresIn: token.expires_in ?? null,
-        // Refresh token is also encrypted-at-rest if we ever store it separately;
-        // for now the access token is the credential we publish with.
         hasRefreshToken: Boolean(token.refresh_token),
       },
     });

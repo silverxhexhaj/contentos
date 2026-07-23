@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptToken } from '@/lib/crypto/tokenCipher';
+import { ensureFreshXToken } from '@/lib/oauth/refreshAccessToken';
 import { publishLinkedInPost } from '@/lib/publish/linkedin';
 import { publishXPost } from '@/lib/publish/x';
 
@@ -46,7 +47,7 @@ export async function publishToPlatform(
 
   const { data: account } = await svc
     .from('platform_account')
-    .select('id, access_token_enc, handle, meta')
+    .select('id, access_token_enc, refresh_token_enc, token_expires_at, handle, meta')
     .eq('user_id', userId)
     .eq('biz', businessId)
     .eq('platform', platform)
@@ -135,8 +136,24 @@ export async function publishToPlatform(
   if (platform === 'x') {
     const fullCaption = [caption, (hashtags || []).join(' ')].filter(Boolean).join('\n\n');
 
+    // X access tokens expire after 2h — refresh just-in-time when needed
+    // (scheduled posts via cron virtually always hit this).
+    const fresh = await ensureFreshXToken(svc, account);
+    if (!fresh.accessToken) {
+      const tokenError = fresh.error ?? 'X access token unavailable';
+      await svc
+        .from('publish_job')
+        .update({
+          status: 'failed',
+          error: tokenError,
+          completed_at: new Date().toISOString(),
+        })
+        .eq('id', job?.id);
+      return { platform, status: 'failed', id: job?.id, error: tokenError };
+    }
+
     const result = await publishXPost({
-      accessToken: decryptToken(account.access_token_enc),
+      accessToken: fresh.accessToken,
       text: fullCaption,
       imageUrl,
     });

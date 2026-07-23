@@ -88,10 +88,19 @@ export async function POST(req: Request) {
     let storagePath: string | undefined;
 
     try {
+      // Persist with the service-role client, not the request-scoped `supabase`.
+      // The user is already authenticated (requireUser) and the storage path is
+      // server-controlled (`${user.id}/…`), so RLS adds no safety here — but the
+      // cookie-bound client's storage write depends on the access token still
+      // being fresh in the request cookies, which intermittently fails with
+      // "new row violates row-level security policy" and drops the durable URL
+      // (so the image never attaches on publish). The service client makes
+      // persistence deterministic while keeping the object filed under the user.
+      const persistClient = createServiceClient();
       mediaId = 'img' + Date.now();
       const bytes = Buffer.from(result.primary.base64, 'base64');
       const uploaded = await uploadMediaBytes(
-        supabase,
+        persistClient,
         bytes,
         result.primary.mimeType,
         user.id,
@@ -109,7 +118,7 @@ export async function POST(req: Request) {
         url: persistedUrl,
         storagePath,
       };
-      await upsertMedia(supabase, media, user.id, {
+      await upsertMedia(persistClient, media, user.id, {
         mime: result.primary.mimeType,
         sizeBytes: bytes.byteLength,
       });
