@@ -1,0 +1,234 @@
+=== BRANCH COMMITS (main..HEAD) ===
+448600d Fix Stripe webhook error handling and signature verification
+5c0f034 Add gated Stripe billing + Billing & Usage page
+4773689 Add gated Resend email + real Weekly Analytics / Morning Brief rituals
+7cc2283 Fix cron publish worker: don't mark queued posts as published
+958920d Add publish-queue cron worker so scheduled posts actually auto-publish
+101e1c8 Harden OAuth: S256 PKCE, callback business-ownership check, wrong-key test
+c851e57 Encrypt platform tokens at rest (AES-256-GCM) + gated X/LinkedIn OAuth
+02d2dd8 Add visual carousel editor with reorder, inline edit, and .zip image export
+62ea927 Add Studio "Review with AI" chat rail (task 6)
+46d5f15 Add phone-native previews: PhoneFrame chrome + Script/Caption tabs
+5013d9b feat(rituals): Rituals framework + System Activity log + Repurpose Winners
+cbbe240 Add truthful milestones/badges section to analytics page
+bc1f2c1 Add calendar posting slots + "Add to queue"
+510a2d8 Add Brand Brain: per-business standing instructions + context box
+
+=== STAT (code only) ===
+ app/(app)/analytics/page.tsx                  |  30 +++
+ app/(app)/billing/page.tsx                    | 192 +++++++++++++++
+ app/(app)/calendar/page.tsx                   |  60 ++++-
+ app/(app)/create/page.tsx                     |  39 ++-
+ app/(app)/rituals/page.tsx                    | 324 +++++++++++++++++++++++++
+ app/api/ai/assistant/route.ts                 | 143 +++++++++++
+ app/api/ai/transform/route.ts                 |  15 +-
+ app/api/billing/checkout/route.ts             |  34 +++
+ app/api/billing/usage/route.ts                |  31 +++
+ app/api/billing/webhook/route.ts              | 134 +++++++++++
+ app/api/cron/publish/route.ts                 | 156 ++++++++++++
+ app/api/oauth/[provider]/callback/route.ts    | 193 +++++++++++++++
+ app/api/oauth/[provider]/start/route.ts       |  82 +++++++
+ app/api/platform-account/route.ts             |  30 +--
+ app/api/publish/route.ts                      | 124 ++--------
+ app/api/rituals/route.ts                      |  68 ++++++
+ app/api/rituals/run/route.ts                  |  35 +++
+ components/analytics/MilestonesGrid.tsx       |  68 ++++++
+ components/business/BusinessDetail.tsx        |  21 +-
+ components/calendar/UnscheduledSidebar.tsx    |  27 ++-
+ components/calendar/WeekView.tsx              |  62 +++--
+ components/carousel/CarouselEditor.tsx        | 335 ++++++++++++++++++++++++++
+ components/settings/BrandSettingsEditor.tsx   | 162 +++++++++++++
+ components/shell/navItems.ts                  |   2 +
+ components/studio/PreviewPanel.tsx            | 210 +++++++++++++++-
+ components/studio/StudioChat.tsx              | 173 +++++++++++++
+ components/studio/previews/PhoneFrame.tsx     | 106 ++++++++
+ components/studio/previews/Vertical.tsx       |  20 +-
+ docs/billing-setup.md                         |  70 ++++++
+ docs/cron-setup.md                            |  93 +++++++
+ docs/oauth-setup.md                           |  56 +++++
+ lib/ai/adaptCaption.ts                        | 121 ++++++++++
+ lib/ai/assistantPrompt.test.ts                | 129 ++++++++++
+ lib/ai/assistantPrompt.ts                     |  65 +++++
+ lib/ai/composeBrandPrompt.test.ts             | 101 ++++++++
+ lib/ai/composeBrandPrompt.ts                  |  19 ++
+ lib/ai/types.ts                               |  17 ++
+ lib/billing/stripe.test.ts                    | 158 ++++++++++++
+ lib/billing/stripe.ts                         | 124 ++++++++++
+ lib/billing/usage.test.ts                     |  45 ++++
+ lib/billing/usage.ts                          | 132 ++++++++++
+ lib/carousel/render.ts                        | 162 +++++++++++++
+ lib/carousel/text.test.ts                     |  46 ++++
+ lib/carousel/text.ts                          |  47 ++++
+ lib/crypto/tokenCipher.test.ts                | 104 ++++++++
+ lib/crypto/tokenCipher.ts                     |  94 ++++++++
+ lib/db/queries.ts                             |  22 +-
+ lib/db/types.ts                               |   6 +
+ lib/milestones.test.ts                        | 124 ++++++++++
+ lib/milestones.ts                             |  91 +++++++
+ lib/notify/email.test.ts                      | 118 +++++++++
+ lib/notify/email.ts                           |  55 +++++
+ lib/oauth/providers.test.ts                   | 153 ++++++++++++
+ lib/oauth/providers.ts                        | 140 +++++++++++
+ lib/packages/structured.test.ts               |  24 ++
+ lib/packages/structured.ts                    |   6 +-
+ lib/platform/upsertPlatformAccount.ts         |  47 ++++
+ lib/posts/dates.ts                            |   9 +
+ lib/posts/slots.test.ts                       |  85 +++++++
+ lib/posts/slots.ts                            |  53 ++++
+ lib/publish/execute.ts                        | 135 +++++++++++
+ lib/publish/schedule.test.ts                  |  66 +++++
+ lib/publish/schedule.ts                       |  42 ++++
+ lib/rituals/handlers/digestHandlers.test.ts   | 186 ++++++++++++++
+ lib/rituals/handlers/morningBrief.test.ts     |  87 +++++++
+ lib/rituals/handlers/morningBrief.ts          |  88 +++++++
+ lib/rituals/handlers/repurposeWinners.test.ts |  73 ++++++
+ lib/rituals/handlers/repurposeWinners.ts      |  41 ++++
+ lib/rituals/handlers/weeklyAnalytics.test.ts  | 114 +++++++++
+ lib/rituals/handlers/weeklyAnalytics.ts       | 117 +++++++++
+ lib/rituals/queries.ts                        | 188 +++++++++++++++
+ lib/rituals/registry.ts                       |  45 ++++
+ lib/rituals/run.test.ts                       | 150 ++++++++++++
+ lib/rituals/run.ts                            | 267 ++++++++++++++++++++
+ lib/seed/types.ts                             |   6 +
+ lib/store/studioStore.ts                      |  35 +++
+ supabase/migrations/0008_brand_brain.sql      |  12 +
+ supabase/migrations/0009_posting_slots.sql    |   8 +
+ supabase/migrations/0010_rituals.sql          |  73 ++++++
+ supabase/migrations/0011_billing.sql          |  36 +++
+ vercel.json                                   |   8 +
+ 81 files changed, 6995 insertions(+), 174 deletions(-)
+
+=== NEW MIGRATIONS ===
+--- 0008 ---
+-- ContentOS — Brand Brain: standing instructions + brand context box
+-- Applies via Supabase SQL editor or `supabase db push`.
+-- Idempotent: safe to re-run.
+
+-- Standing rules applied to EVERY generation (e.g. "post Mon/Wed/Fri only").
+alter table business
+  add column if not exists instructions text[] not null default '{}';
+
+-- Free-text "everything the AI should know about this brand", appended to
+-- every generation's system prompt.
+alter table business
+  add column if not exists context_notes text;
+--- 0009 ---
+-- ContentOS — per-business posting slots (preferred posting times)
+-- Applies via Supabase SQL editor or `supabase db push`.
+-- Idempotent: safe to re-run.
+
+-- Preferred posting times, "HH:MM" 24h, e.g. {08:00,12:00,17:00}. Empty means
+-- "use the app defaults" — see lib/posts/slots.ts SLOT_DEFAULTS.
+alter table business
+  add column if not exists posting_slots text[] not null default '{}';
+--- 0010 ---
+-- ContentOS — Rituals framework
+-- `ritual` holds one config row per (user, biz, type); `ritual_run` is the
+-- append-only System Activity log written on every execution.
+-- `biz` uses `'' ` (empty string) for account-level rows so the unique index
+-- has no nullable column.
+-- Idempotent: safe to re-run.
+
+-- ---------------------------------------------------------------------------
+-- ritual — enable/config for one ritual type, per business (or account-level)
+-- ---------------------------------------------------------------------------
+create table if not exists ritual (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  biz text not null default '',
+  type text not null,
+  enabled boolean not null default false,
+  config jsonb not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists idx_ritual_user_biz_type on ritual(user_id, biz, type);
+
+drop trigger if exists ritual_set_updated_at on ritual;
+create trigger ritual_set_updated_at
+before update on ritual
+for each row execute function set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- ritual_run — append-only activity log of ritual executions
+-- ---------------------------------------------------------------------------
+create table if not exists ritual_run (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  ritual_type text not null,
+  biz text not null default '',
+  status text not null default 'ok',           -- 'ok' | 'noop' | 'failed'
+  summary text,
+  detail jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_ritual_run_user_created on ritual_run(user_id, created_at desc);
+
+-- ---------------------------------------------------------------------------
+-- RLS — owner-only, mirroring 0007_content_packages.sql
+-- ---------------------------------------------------------------------------
+alter table ritual enable row level security;
+alter table ritual_run enable row level security;
+
+drop policy if exists "ritual_select_own" on ritual;
+create policy "ritual_select_own" on ritual
+  for select using (user_id = (select auth.uid()));
+drop policy if exists "ritual_insert_own" on ritual;
+create policy "ritual_insert_own" on ritual
+  for insert with check (user_id = (select auth.uid()));
+drop policy if exists "ritual_update_own" on ritual;
+create policy "ritual_update_own" on ritual
+  for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists "ritual_delete_own" on ritual;
+create policy "ritual_delete_own" on ritual
+  for delete using (user_id = (select auth.uid()));
+
+drop policy if exists "ritual_run_select_own" on ritual_run;
+create policy "ritual_run_select_own" on ritual_run
+  for select using (user_id = (select auth.uid()));
+drop policy if exists "ritual_run_insert_own" on ritual_run;
+create policy "ritual_run_insert_own" on ritual_run
+  for insert with check (user_id = (select auth.uid()));
+drop policy if exists "ritual_run_update_own" on ritual_run;
+create policy "ritual_run_update_own" on ritual_run
+  for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists "ritual_run_delete_own" on ritual_run;
+create policy "ritual_run_delete_own" on ritual_run
+  for delete using (user_id = (select auth.uid()));
+--- 0011 ---
+-- ContentOS — subscription billing (Stripe)
+-- One row per user tracking plan/status mirrored from Stripe webhooks.
+-- Writes happen ONLY via the service-role webhook (createServiceClient) —
+-- users get a read-own policy but no insert/update policy, so nobody can
+-- self-upgrade by writing this table with their own session.
+-- Idempotent: safe to re-run. Depends on set_updated_at() (0001_init.sql).
+
+create table if not exists subscription (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  plan text not null default 'free',            -- 'free' | 'pro'
+  status text not null default 'inactive',      -- Stripe subscription status
+  stripe_customer_id text,
+  stripe_subscription_id text,
+  current_period_end timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_subscription_stripe_customer
+  on subscription(stripe_customer_id);
+create index if not exists idx_subscription_stripe_subscription
+  on subscription(stripe_subscription_id);
+
+-- ---------------------------------------------------------------------------
+-- RLS: owner-only SELECT. No insert/update/delete policy — the service-role
+-- webhook bypasses RLS to write; regular sessions can only read their row.
+-- ---------------------------------------------------------------------------
+alter table subscription enable row level security;
+
+drop policy if exists "subscription_select_own" on subscription;
+create policy "subscription_select_own" on subscription
+  for select using (user_id = (select auth.uid()));
+
+drop trigger if exists subscription_set_updated_at on subscription;
+create trigger subscription_set_updated_at
+before update on subscription
+for each row execute function set_updated_at();

@@ -1,0 +1,1351 @@
+=== COMMITS ===
+4773689 Add gated Resend email + real Weekly Analytics / Morning Brief rituals
+
+=== STAT ===
+ .superpowers/sdd/task-10-brief.md            |  83 ++++++++++++
+ .superpowers/sdd/task-10-report.md           | 118 +++++++++++++++++
+ app/api/rituals/run/route.ts                 |   1 +
+ docs/cron-setup.md                           |  29 +++++
+ lib/notify/email.test.ts                     | 118 +++++++++++++++++
+ lib/notify/email.ts                          |  55 ++++++++
+ lib/rituals/handlers/digestHandlers.test.ts  | 186 +++++++++++++++++++++++++++
+ lib/rituals/handlers/morningBrief.test.ts    |  87 +++++++++++++
+ lib/rituals/handlers/morningBrief.ts         |  88 +++++++++++++
+ lib/rituals/handlers/weeklyAnalytics.test.ts | 114 ++++++++++++++++
+ lib/rituals/handlers/weeklyAnalytics.ts      | 117 +++++++++++++++++
+ lib/rituals/registry.ts                      |   5 +-
+ lib/rituals/run.test.ts                      |   6 +-
+ lib/rituals/run.ts                           |  98 +++++++++++++-
+ 14 files changed, 1097 insertions(+), 8 deletions(-)
+
+=== DIFF ===
+diff --git a/.superpowers/sdd/task-10-brief.md b/.superpowers/sdd/task-10-brief.md
+new file mode 100644
+index 0000000..1ee284b
+--- /dev/null
++++ b/.superpowers/sdd/task-10-brief.md
+@@ -0,0 +1,83 @@
++# Task 10 — Email notifications + Weekly Analytics & Morning Brief rituals
++
++Turn the two "Coming soon" rituals into real ones and add the app's first notification channel
++(email via Resend, gated). Each ritual always produces value in-app (a `ritual_run` row with a summary
++that shows in the System Activity log) and additionally emails the user when email is configured.
++
++## Global constraints (same as all tasks)
++1. **Modified Next.js** — read `node_modules/next/dist/docs/` before touching the route (`AGENTS.md`).
++2. `npm test` and `npm run lint` must pass; typecheck changed files. Include output in report.
++3. Clean tree on branch `feature/stanley-adoption`; commit only this task's files.
++4. Never log email addresses or message bodies. Email must **degrade gracefully** (no key → skipped, never throws).
++5. Build on the existing ritual framework from `lib/rituals/*` — read `run.ts` (the `RitualHandlerContext`
++   / `RitualResult` / `RITUAL_HANDLERS` shapes), `registry.ts`, `queries.ts`, and
++   `handlers/repurposeWinners.ts` before writing. Follow those patterns; do not invent new ones.
++
++## Requirements
++
++### 1. Email sender (gated) — `lib/notify/email.ts`
++```ts
++export function hasEmail(): boolean;   // RESEND_API_KEY && EMAIL_FROM both set
++export async function sendEmail(args: { to: string; subject: string; html: string; text?: string }):
++  Promise<{ sent: boolean; skipped?: boolean; error?: string }>;
++```
++Use the Resend REST API via `fetch` (`POST https://api.resend.com/emails`, `Authorization: Bearer
++${RESEND_API_KEY}`, JSON `{ from: EMAIL_FROM, to, subject, html, text }`) — **do not add an npm
++dependency**. When `!hasEmail()` → return `{ sent: false, skipped: true }` (no network, no throw). On
++network/API error → return `{ sent: false, error }` (caught; never throw). Don't log `to`/`html`.
++Test `lib/notify/email.test.ts`: `hasEmail()` false when a var is unset; `sendEmail` returns
++`{sent:false, skipped:true}` when unconfigured (no fetch attempted — you can assert by not setting the
++envs). (A live send is out of scope.)
++
++### 2. Thread a recipient through the ritual context
++- Extend `RitualHandlerContext` (in `lib/rituals/run.ts`) with `userEmail?: string`.
++- Extend `runEnabledRituals`'s `opts` with `userEmail?: string` and pass it into each handler's ctx.
++- In `app/api/rituals/run/route.ts`, pass `userEmail: auth.user.email ?? undefined` when calling
++  `runEnabledRituals` (the manual "Run now" path). (Cron-triggered rituals can resolve email later;
++  not required here.) Existing `runRepurposeWinners` ignores `userEmail` — leave it unchanged.
++
++### 3. Pure digest builders (TDD-first)
++`lib/rituals/handlers/weeklyAnalytics.ts`:
++```ts
++import type { SeedPost } from '@/lib/seed/types';
++export interface Digest { subject: string; summaryLine: string; html: string; text: string; }
++/** Summarize the last 7 days ending at `now` for the given biz (or all when ''):
++ *  count published, name the top post by numeric `er`, count scheduled in the NEXT 7 days,
++ *  and flag if next week has gaps (fewer than N scheduled). */
++export function buildWeeklyDigest(posts: SeedPost[], biz: string, now: Date): Digest;
++```
++`lib/rituals/handlers/morningBrief.ts`:
++```ts
++/** Today's scheduled posts, drafts awaiting review (status 'approval'), and stale approvals
++ *  (in 'approval' for > 2 days). */
++export function buildMorningBrief(posts: SeedPost[], biz: string, now: Date): Digest;
++```
++Use `lib/posts/dates.ts` helpers for the UTC day math (posts use `YYYYMMDD` `day` + `HH:MM` `time`).
++`summaryLine` is the one-liner stored on the `ritual_run` (shows in System Activity). `html`/`text`
++are the email bodies. Tests (`*.test.ts` for each): correct counts for a crafted post set, top-post
++selection by `er`, empty-week → a sensible "nothing published" summary, gap detection.
++
++### 4. Handlers — wire into the framework
++In `lib/rituals/run.ts` add:
++- `runWeeklyAnalytics(ctx)`: resolve biz list like `runRepurposeWinners` (ctx.biz or all businesses),
++  load posts (`getPosts(supabase)` → `postRowToApp`), `buildWeeklyDigest(...)`. If nothing published
++  and nothing upcoming → `{status:'noop', summary:'Nothing to report this week.', detail:{}}`. Else best-effort
++  `sendEmail({ to: ctx.userEmail, ... })` **only when `ctx.userEmail` and `hasEmail()`**; return
++  `{status:'ok', summary: digest.summaryLine, detail:{ emailed: <bool> }}`.
++- `runMorningBrief(ctx)`: same shape using `buildMorningBrief`.
++Register both in `RITUAL_HANDLERS`. In `registry.ts`, flip `weekly-analytics` and `morning-brief`
++`available: false → true`.
++
++### 5. Docs — append to `docs/cron-setup.md` (or `docs/oauth-setup.md`)
++Document `RESEND_API_KEY` + `EMAIL_FROM`, that email is skipped (rituals still log in-app) until set,
++and that Weekly Analytics / Morning Brief are now runnable from the Rituals page ("Run now").
++
++## Notes
++- The in-app `ritual_run` summary is the guaranteed output; email is the bonus. A user with no Resend
++  key still gets working rituals (visible in System Activity).
++- Verify: `npm test` green; if possible, hit "Run now" on the two rituals in the dev server and confirm
++  they log activity without an email key. Describe what you saw.
++
++## Report
++Write full report to `.superpowers/sdd/task-10-report.md`. Return only: status, commit hash(es),
++one-line test summary, concerns. Commit message ends with `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+diff --git a/.superpowers/sdd/task-10-report.md b/.superpowers/sdd/task-10-report.md
+new file mode 100644
+index 0000000..b425498
+--- /dev/null
++++ b/.superpowers/sdd/task-10-report.md
+@@ -0,0 +1,118 @@
++# Task 10 — Email notifications + Weekly Analytics & Morning Brief rituals
++
++## Status: DONE_WITH_CONCERNS
++
++## What was built
++
++1. **`lib/notify/email.ts`** — gated Resend REST sender via `fetch` (no new
++   npm dependency). `hasEmail()` checks `RESEND_API_KEY` + `EMAIL_FROM`.
++   `sendEmail()` returns `{ sent:false, skipped:true }` with no network call
++   when unconfigured; catches network/API errors and returns `{ sent:false,
++   error }` — never throws. Never logs `to`/`html`/`text`.
++   Tests: `lib/notify/email.test.ts` (8 tests) — hasEmail gating (each var
++   individually unset), skip-without-fetch, success, non-OK response, and
++   rejected fetch.
++
++2. **`RitualHandlerContext.userEmail?: string`** added in `lib/rituals/run.ts`;
++   `RunEnabledOptions.userEmail?: string` threaded into every handler's ctx
++   via `runEnabledRituals`. `app/api/rituals/run/route.ts` now passes
++   `userEmail: user.email ?? undefined` on the manual "Run now" path.
++   `runRepurposeWinners` untouched (it ignores the new field).
++
++3. **Pure digest builders (TDD-first)**:
++   - `lib/rituals/handlers/weeklyAnalytics.ts` — `buildWeeklyDigest(posts, biz,
++     now)`: published count over the trailing 7 days, top post by numeric
++     `er`, scheduled count over the next 7 days, gap flag when next week has
++     fewer than 3 scheduled. `Digest` interface defined here and re-exported
++     by morningBrief.ts. 8 tests in `weeklyAnalytics.test.ts`.
++   - `lib/rituals/handlers/morningBrief.ts` — `buildMorningBrief(posts, biz,
++     now)`: today's scheduled posts, drafts in `approval`, and "stale"
++     approvals (`approval` whose scheduled `day` is **more than 2 days** in
++     the past relative to `now` — the brief's field, since `SeedPost` has no
++     "entered approval" timestamp; verified this reading with the brief
++     author's spec text "in 'approval' for > 2 days"). 6 tests in
++     `morningBrief.test.ts`.
++   Both scope to `biz` or aggregate when `biz === ''`, per `repurposeWinners.ts`
++   convention.
++
++4. **Handlers wired into the framework** (`lib/rituals/run.ts`):
++   - `runWeeklyAnalytics(ctx)` — resolves the business list like
++     `runRepurposeWinners`; noop (`{status:'noop', summary:'Nothing to report
++     this week.'}`) when neither the trailing-7-day-published nor the
++     next-7-day-scheduled window has anything for the scope; else best-effort
++     emails (only when `ctx.userEmail && hasEmail()`) and returns `{status:
++     'ok', summary: digest.summaryLine, detail:{emailed}}`.
++   - `runMorningBrief(ctx)` — same shape; noop when nothing is scheduled today
++     and nothing is in `approval` for the scope.
++   - Both registered in `RITUAL_HANDLERS`.
++   - `registry.ts`: `weekly-analytics` and `morning-brief` flipped
++     `available: false → true`.
++   - New tests: `lib/rituals/handlers/digestHandlers.test.ts` (11 tests) —
++     mocks `@/lib/db/queries` and `@/lib/notify/email` to verify noop/ok
++     branching and the email-gating matrix (no `userEmail`, `hasEmail()`
++     false, both true → sent, send failure still returns `status:'ok'`).
++   - Updated one pre-existing test in `run.test.ts` ("skips unknown ritual
++     types") whose comment/setup assumed `weekly-analytics` was still
++     `available:false` — now correctly exercises "unknown type" (no registry
++     entry) vs. "available type with no handler passed" separately.
++
++5. **Docs** — appended a "Ritual email notifications (Resend, optional)"
++   section to `docs/cron-setup.md` documenting `RESEND_API_KEY` / `EMAIL_FROM`,
++   the skip-without-config behavior, and that both rituals are now runnable
++   from the Rituals page.
++
++## Verification
++
++- `npm test`: **140/140 passed** (17 test files), including 25 new tests
++  across the four new/changed spec files.
++- `npm run lint`: **0 errors**, 12 pre-existing warnings (unrelated files:
++  `VisualCard.tsx`, `queries.ts`, `studioStore.ts`) — none introduced by this
++  change.
++- `npx tsc --noEmit -p .`: clean.
++- Live dev server check (`npm run dev`, browser): Rituals page correctly
++  shows Weekly Analytics and Morning Brief as enabled ("Run now" buttons,
++  not "Coming soon"). Clicked "Run now" on both — each returned `POST
++  /api/rituals/run → 200 OK` with no server-side error, no console error.
++  **However**, this Supabase project has migration `0010_rituals.sql` **not
++  applied** — verified directly via the REST API:
++  `GET .../rest/v1/ritual_run` and `.../rest/v1/ritual` both return
++  `PGRST205 "Could not find the table"`. This is a pre-existing environment
++  gap (affects the already-shipped `repurpose-winners` ritual identically,
++  not something introduced by this task) and `queries.ts` is explicitly
++  designed to tolerate it: `insertRitualRun`/`listRituals` swallow the
++  missing-table error and return `null`/`[]`, so the route still answers
++  `200 { runs: [] }` instead of crashing. I could not visually confirm a
++  System Activity row appearing end-to-end because of this — that part of
++  the manual check is therefore inferred from the swallowed-error code path
++  plus the `digestHandlers.test.ts` unit coverage, not directly observed.
++  I did not run the migration against the live project (out of scope for
++  this task, and altering the user's Supabase schema wasn't requested).
++
++## Concerns
++
++- **Migration 0010 not applied** to the connected Supabase project (see
++  above) — "Run now" for all three rituals currently no-ops at the
++  persistence layer (200 OK, empty `runs`) until someone runs
++  `supabase/migrations/0010_rituals.sql`. Not a code defect; flagging so
++  it's not mistaken for a regression.
++- `STALE_APPROVAL_DAYS` (2) and `GAP_THRESHOLD` (3) are judgment calls not
++  pinned down by the brief beyond "fewer than N scheduled" / "> 2 days" —
++  documented inline as constants, easy to tune later.
++- Working tree also has unrelated pre-existing modifications/untracked files
++  from earlier task sessions (e.g. `.superpowers/sdd/task-9-report.md`,
++  various `task-*-brief.md`/`review-package.txt`, `progress.md`). None of
++  these were touched by this task and none are included in this task's
++  commit.
++
++## Commit
++
++See final commit hash reported in the wrapping message. Files committed:
++`lib/notify/email.ts`, `lib/notify/email.test.ts`,
++`lib/rituals/handlers/weeklyAnalytics.ts`,
++`lib/rituals/handlers/weeklyAnalytics.test.ts`,
++`lib/rituals/handlers/morningBrief.ts`,
++`lib/rituals/handlers/morningBrief.test.ts`,
++`lib/rituals/handlers/digestHandlers.test.ts`,
++`lib/rituals/run.ts`, `lib/rituals/run.test.ts`, `lib/rituals/registry.ts`,
++`app/api/rituals/run/route.ts`, `docs/cron-setup.md`,
++`.superpowers/sdd/task-10-report.md`.
+diff --git a/app/api/rituals/run/route.ts b/app/api/rituals/run/route.ts
+index 11a57c0..282127f 100644
+--- a/app/api/rituals/run/route.ts
++++ b/app/api/rituals/run/route.ts
+@@ -21,14 +21,15 @@ export async function POST(req: Request) {
+   } catch {
+     /* empty body is fine — runs all enabled rituals */
+   }
+ 
+   try {
+     const runs = await runEnabledRituals(supabase, user.id, {
+       type: body.type,
+       biz: body.biz,
++      userEmail: user.email ?? undefined,
+     });
+     return NextResponse.json({ runs });
+   } catch {
+     return NextResponse.json({ error: 'failed' }, { status: 500 });
+   }
+ }
+diff --git a/docs/cron-setup.md b/docs/cron-setup.md
+index 805b450..fe44f47 100644
+--- a/docs/cron-setup.md
++++ b/docs/cron-setup.md
+@@ -57,8 +57,37 @@ Each run:
+    `failed`. Each post runs in its own `try/catch` so one bad post can't
+    abort the batch.
+ 
+ The route responds with `{ ok, processed, published, failed, skipped }` and
+ logs a one-line summary (no secrets, no post content).
+ 
+ Both `GET` and `POST` are accepted — Vercel Cron invokes cron routes with
+ `GET`; `POST` is available for manual/curl triggering during setup.
++
++## Ritual email notifications (Resend, optional)
++
++Two rituals — **Weekly Analytics** and **Morning Brief** — are runnable from
++the Rituals page ("Run now" or, once enabled, on cron) alongside **Repurpose
++Winners**. Each always writes a `ritual_run` row with a plain-language
++summary (visible in the System Activity log) regardless of email
++configuration; email is a bonus on top of that guaranteed in-app output.
++
++| Var | Purpose |
++| --- | --- |
++| `RESEND_API_KEY` | API key from [resend.com](https://resend.com) — `POST https://api.resend.com/emails`. |
++| `EMAIL_FROM` | Verified "from" address/domain for outgoing ritual emails. |
++
++Same gated pattern as `CRON_SECRET` above:
++
++- Either var unset → `lib/notify/email.ts#hasEmail()` is `false`. Rituals run
++  normally and still log to System Activity; `sendEmail` is skipped
++  entirely — no network call is attempted, and the ritual's `detail.emailed`
++  is `false`.
++- Both vars set → after a "Run now" (or cron) execution produces something to
++  report, the handler best-effort emails the digest to the requesting user's
++  account email via the Resend REST API. A failed send (network error,
++  non-2xx response) is caught and never throws — the `ritual_run` row is
++  already recorded either way, so the in-app record is unaffected.
++
++No new npm dependency was added — `lib/notify/email.ts` calls the Resend
++REST API directly via `fetch`. Email addresses and message bodies are never
++logged.
+diff --git a/lib/notify/email.test.ts b/lib/notify/email.test.ts
+new file mode 100644
+index 0000000..18aeb81
+--- /dev/null
++++ b/lib/notify/email.test.ts
+@@ -0,0 +1,118 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++
++const ENV_KEYS = ['RESEND_API_KEY', 'EMAIL_FROM'] as const;
++
++describe('notify/email', () => {
++  const saved: Record<string, string | undefined> = {};
++
++  beforeEach(() => {
++    for (const k of ENV_KEYS) {
++      saved[k] = process.env[k];
++      delete process.env[k];
++    }
++    vi.resetModules();
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    for (const k of ENV_KEYS) {
++      if (saved[k] === undefined) delete process.env[k];
++      else process.env[k] = saved[k];
++    }
++    vi.resetModules();
++    vi.restoreAllMocks();
++  });
++
++  function configureAll() {
++    process.env.RESEND_API_KEY = 're_test_key';
++    process.env.EMAIL_FROM = 'noreply@example.com';
++  }
++
++  describe('hasEmail', () => {
++    it('is false when both vars are unset', async () => {
++      const { hasEmail } = await import('./email');
++      expect(hasEmail()).toBe(false);
++    });
++
++    it('is false when only RESEND_API_KEY is set', async () => {
++      process.env.RESEND_API_KEY = 're_test_key';
++      const { hasEmail } = await import('./email');
++      expect(hasEmail()).toBe(false);
++    });
++
++    it('is false when only EMAIL_FROM is set', async () => {
++      process.env.EMAIL_FROM = 'noreply@example.com';
++      const { hasEmail } = await import('./email');
++      expect(hasEmail()).toBe(false);
++    });
++
++    it('is true when both vars are set', async () => {
++      configureAll();
++      const { hasEmail } = await import('./email');
++      expect(hasEmail()).toBe(true);
++    });
++  });
++
++  describe('sendEmail', () => {
++    it('returns skipped (no fetch attempted) when unconfigured', async () => {
++      const fetchSpy = vi.spyOn(globalThis, 'fetch');
++      const { sendEmail } = await import('./email');
++
++      const result = await sendEmail({
++        to: 'user@example.com',
++        subject: 'Hi',
++        html: '<p>hi</p>',
++      });
++
++      expect(result).toEqual({ sent: false, skipped: true });
++      expect(fetchSpy).not.toHaveBeenCalled();
++    });
++
++    it('returns sent:true on a successful Resend response', async () => {
++      configureAll();
++      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
++        new Response(JSON.stringify({ id: 'email-1' }), { status: 200 })
++      );
++      const { sendEmail } = await import('./email');
++
++      const result = await sendEmail({
++        to: 'user@example.com',
++        subject: 'Hi',
++        html: '<p>hi</p>',
++      });
++
++      expect(result).toEqual({ sent: true });
++    });
++
++    it('returns an error (never throws) on a non-OK Resend response', async () => {
++      configureAll();
++      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
++        new Response('bad request', { status: 400 })
++      );
++      const { sendEmail } = await import('./email');
++
++      const result = await sendEmail({
++        to: 'user@example.com',
++        subject: 'Hi',
++        html: '<p>hi</p>',
++      });
++
++      expect(result.sent).toBe(false);
++      expect(result.error).toBeTruthy();
++    });
++
++    it('returns an error (never throws) when fetch rejects', async () => {
++      configureAll();
++      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'));
++      const { sendEmail } = await import('./email');
++
++      const result = await sendEmail({
++        to: 'user@example.com',
++        subject: 'Hi',
++        html: '<p>hi</p>',
++      });
++
++      expect(result).toEqual({ sent: false, error: 'network down' });
++    });
++  });
++});
+diff --git a/lib/notify/email.ts b/lib/notify/email.ts
+new file mode 100644
+index 0000000..5c49c54
+--- /dev/null
++++ b/lib/notify/email.ts
+@@ -0,0 +1,55 @@
++// Gated email sender — Resend REST API via `fetch`, no SDK dependency.
++// Degrades gracefully: unconfigured → skipped (no network call), any
++// network/API failure is caught and returned, never thrown. Never logs
++// `to`/`subject`/`html`/`text` (may contain PII / user content).
++
++export function hasEmail(): boolean {
++  return Boolean(process.env.RESEND_API_KEY) && Boolean(process.env.EMAIL_FROM);
++}
++
++export interface SendEmailArgs {
++  to: string;
++  subject: string;
++  html: string;
++  text?: string;
++}
++
++export interface SendEmailResult {
++  sent: boolean;
++  skipped?: boolean;
++  error?: string;
++}
++
++/**
++ * Send an email via the Resend REST API. Returns `{ sent: false, skipped: true }`
++ * without attempting a network call when `RESEND_API_KEY` / `EMAIL_FROM` aren't
++ * both configured. Never throws — network/API errors are caught and reported
++ * via `{ sent: false, error }`.
++ */
++export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
++  if (!hasEmail()) return { sent: false, skipped: true };
++
++  try {
++    const res = await fetch('https://api.resend.com/emails', {
++      method: 'POST',
++      headers: {
++        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
++        'Content-Type': 'application/json',
++      },
++      body: JSON.stringify({
++        from: process.env.EMAIL_FROM,
++        to: args.to,
++        subject: args.subject,
++        html: args.html,
++        text: args.text,
++      }),
++    });
++
++    if (!res.ok) {
++      return { sent: false, error: `Resend API responded with ${res.status}` };
++    }
++    return { sent: true };
++  } catch (err) {
++    return { sent: false, error: err instanceof Error ? err.message : 'Unknown email error' };
++  }
++}
+diff --git a/lib/rituals/handlers/digestHandlers.test.ts b/lib/rituals/handlers/digestHandlers.test.ts
+new file mode 100644
+index 0000000..48d6439
+--- /dev/null
++++ b/lib/rituals/handlers/digestHandlers.test.ts
+@@ -0,0 +1,186 @@
++// Wiring tests for the digest-backed handlers (runWeeklyAnalytics,
++// runMorningBrief): noop conditions, the guaranteed in-app summary, and
++// best-effort email gating. The digest content itself is covered by
++// weeklyAnalytics.test.ts / morningBrief.test.ts.
++
++import { describe, expect, it, vi, beforeEach } from 'vitest';
++import type { SupabaseClient } from '@supabase/supabase-js';
++import { runWeeklyAnalytics, runMorningBrief, type RitualHandlerContext } from '@/lib/rituals/run';
++import * as dbQueries from '@/lib/db/queries';
++import * as email from '@/lib/notify/email';
++import { dateKeyFromDate, addDays } from '@/lib/posts/dates';
++
++vi.mock('@/lib/db/queries', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('@/lib/db/queries')>();
++  return {
++    ...actual,
++    getBusinesses: vi.fn(),
++    getPosts: vi.fn(),
++  };
++});
++
++vi.mock('@/lib/notify/email', () => ({
++  hasEmail: vi.fn(),
++  sendEmail: vi.fn(),
++}));
++
++const mockedGetBusinesses = vi.mocked(dbQueries.getBusinesses);
++const mockedGetPosts = vi.mocked(dbQueries.getPosts);
++const mockedHasEmail = vi.mocked(email.hasEmail);
++const mockedSendEmail = vi.mocked(email.sendEmail);
++
++const supabase = {} as SupabaseClient;
++const NOW_KEY = dateKeyFromDate(new Date());
++
++function dbPost(overrides: Record<string, unknown> = {}) {
++  return {
++    id: crypto.randomUUID(),
++    biz: 'vento',
++    pl: 'ig',
++    type: 'Post',
++    day: NOW_KEY,
++    time: '10:00',
++    status: 'published',
++    title: 'A post',
++    camp: '',
++    er: '',
++    reach: '',
++    hook: null,
++    caption: null,
++    hashtags: [],
++    cta: null,
++    imageUrl: null,
++    feedback: null,
++    packageId: null,
++    packageItemId: null,
++    ...overrides,
++  };
++}
++
++function ctx(overrides: Partial<RitualHandlerContext> = {}): RitualHandlerContext {
++  return { supabase, userId: 'user-1', biz: 'vento', ...overrides };
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  mockedHasEmail.mockReturnValue(false);
++  mockedSendEmail.mockResolvedValue({ sent: false, skipped: true });
++});
++
++describe('runWeeklyAnalytics', () => {
++  it('is a noop when there are no businesses to report on', async () => {
++    mockedGetBusinesses.mockResolvedValue([]);
++    mockedGetPosts.mockResolvedValue([]);
++
++    const result = await runWeeklyAnalytics(ctx({ biz: '' }));
++
++    expect(result.status).toBe('noop');
++    expect(mockedGetPosts).not.toHaveBeenCalled();
++  });
++
++  it('is a noop when nothing published this week and nothing scheduled next week', async () => {
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: dateKeyFromDate(addDays(new Date(), -30)) })] as never);
++
++    const result = await runWeeklyAnalytics(ctx());
++
++    expect(result.status).toBe('noop');
++    expect(result.summary).toBe('Nothing to report this week.');
++  });
++
++  it('returns ok with the digest summary when there is activity', async () => {
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: NOW_KEY, er: '4.0' })] as never);
++
++    const result = await runWeeklyAnalytics(ctx());
++
++    expect(result.status).toBe('ok');
++    expect(result.summary).toContain('published this week');
++  });
++
++  it('does not email when userEmail is absent, even if hasEmail() is true', async () => {
++    mockedHasEmail.mockReturnValue(true);
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: NOW_KEY, er: '4.0' })] as never);
++
++    const result = await runWeeklyAnalytics(ctx({ userEmail: undefined }));
++
++    expect(mockedSendEmail).not.toHaveBeenCalled();
++    expect(result.detail).toEqual({ emailed: false });
++  });
++
++  it('does not email when hasEmail() is false, even with a userEmail', async () => {
++    mockedHasEmail.mockReturnValue(false);
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: NOW_KEY, er: '4.0' })] as never);
++
++    const result = await runWeeklyAnalytics(ctx({ userEmail: 'user@example.com' }));
++
++    expect(mockedSendEmail).not.toHaveBeenCalled();
++    expect(result.detail).toEqual({ emailed: false });
++  });
++
++  it('emails best-effort when userEmail is set and hasEmail() is true', async () => {
++    mockedHasEmail.mockReturnValue(true);
++    mockedSendEmail.mockResolvedValue({ sent: true });
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: NOW_KEY, er: '4.0' })] as never);
++
++    const result = await runWeeklyAnalytics(ctx({ userEmail: 'user@example.com' }));
++
++    expect(mockedSendEmail).toHaveBeenCalledTimes(1);
++    expect(mockedSendEmail).toHaveBeenCalledWith(
++      expect.objectContaining({ to: 'user@example.com' })
++    );
++    expect(result.detail).toEqual({ emailed: true });
++  });
++
++  it('is still ok (guaranteed in-app summary) when sendEmail fails', async () => {
++    mockedHasEmail.mockReturnValue(true);
++    mockedSendEmail.mockResolvedValue({ sent: false, error: 'boom' });
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'published', day: NOW_KEY, er: '4.0' })] as never);
++
++    const result = await runWeeklyAnalytics(ctx({ userEmail: 'user@example.com' }));
++
++    expect(result.status).toBe('ok');
++    expect(result.detail).toEqual({ emailed: false });
++  });
++});
++
++describe('runMorningBrief', () => {
++  it('is a noop when nothing is scheduled today and nothing awaits review', async () => {
++    mockedGetPosts.mockResolvedValue([
++      dbPost({ status: 'scheduled', day: dateKeyFromDate(addDays(new Date(), 1)) }),
++    ] as never);
++
++    const result = await runMorningBrief(ctx());
++
++    expect(result.status).toBe('noop');
++    expect(result.summary).toBe('Nothing to report this morning.');
++  });
++
++  it('returns ok with the digest summary when there is activity', async () => {
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'scheduled', day: NOW_KEY })] as never);
++
++    const result = await runMorningBrief(ctx());
++
++    expect(result.status).toBe('ok');
++    expect(result.summary).toContain('scheduled today');
++  });
++
++  it('emails best-effort when userEmail is set and hasEmail() is true', async () => {
++    mockedHasEmail.mockReturnValue(true);
++    mockedSendEmail.mockResolvedValue({ sent: true });
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'approval', day: NOW_KEY })] as never);
++
++    const result = await runMorningBrief(ctx({ userEmail: 'user@example.com' }));
++
++    expect(mockedSendEmail).toHaveBeenCalledTimes(1);
++    expect(result.detail).toEqual({ emailed: true });
++  });
++
++  it('skips email when unconfigured, still returns ok', async () => {
++    mockedGetPosts.mockResolvedValue([dbPost({ status: 'approval', day: NOW_KEY })] as never);
++
++    const result = await runMorningBrief(ctx({ userEmail: 'user@example.com' }));
++
++    expect(mockedSendEmail).not.toHaveBeenCalled();
++    expect(result.status).toBe('ok');
++    expect(result.detail).toEqual({ emailed: false });
++  });
++});
+diff --git a/lib/rituals/handlers/morningBrief.test.ts b/lib/rituals/handlers/morningBrief.test.ts
+new file mode 100644
+index 0000000..8a182b7
+--- /dev/null
++++ b/lib/rituals/handlers/morningBrief.test.ts
+@@ -0,0 +1,87 @@
++import { describe, expect, it } from 'vitest';
++import { buildMorningBrief } from './morningBrief';
++import type { SeedPost } from '@/lib/seed/types';
++import { dateKeyFromDate, addDays } from '@/lib/posts/dates';
++
++// Fixed "now" so day-key math is deterministic.
++const NOW = new Date(2026, 6, 15); // 2026-07-15 (local)
++
++function key(offsetDays: number): number {
++  return dateKeyFromDate(addDays(NOW, offsetDays));
++}
++
++function post(overrides: Partial<SeedPost> = {}): SeedPost {
++  return {
++    id: crypto.randomUUID(),
++    biz: 'vento',
++    pl: 'ig',
++    type: 'Post',
++    day: key(0),
++    time: '10:00',
++    status: 'scheduled',
++    title: 'A post',
++    camp: '',
++    er: '',
++    reach: '',
++    ...overrides,
++  };
++}
++
++describe('buildMorningBrief', () => {
++  it('counts today\'s scheduled posts and drafts awaiting review', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'scheduled', day: key(0), title: 'today 1' }),
++      post({ status: 'scheduled', day: key(0), title: 'today 2' }),
++      post({ status: 'scheduled', day: key(1), title: 'tomorrow' }), // not today
++      post({ status: 'approval', day: key(0), title: 'needs review' }),
++    ];
++    const digest = buildMorningBrief(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('2 posts scheduled today');
++    expect(digest.summaryLine).toContain('1 awaiting review');
++  });
++
++  it('flags stale approvals (scheduled day more than 2 days in the past)', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'approval', day: key(-3), title: 'stale' }),
++      post({ status: 'approval', day: key(-1), title: 'fresh' }),
++    ];
++    const digest = buildMorningBrief(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('2 awaiting review');
++    expect(digest.summaryLine).toMatch(/1 stale/i);
++  });
++
++  it('does not flag an approval exactly 2 days old as stale', () => {
++    const posts: SeedPost[] = [post({ status: 'approval', day: key(-2), title: 'borderline' })];
++    const digest = buildMorningBrief(posts, 'vento', NOW);
++    expect(digest.summaryLine).not.toMatch(/stale/i);
++  });
++
++  it('produces a "nothing" summary when there is nothing today and nothing to review', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'scheduled', day: key(1) }),
++      post({ status: 'published', day: key(0) }),
++    ];
++    const digest = buildMorningBrief(posts, 'vento', NOW);
++    expect(digest.summaryLine).toMatch(/nothing scheduled today and nothing awaiting review/i);
++  });
++
++  it('scopes to the requested business', () => {
++    const posts: SeedPost[] = [
++      post({ biz: 'vento', status: 'scheduled', day: key(0), title: 'vento post' }),
++      post({ biz: 'limited', status: 'scheduled', day: key(0), title: 'limited post' }),
++    ];
++    const digest = buildMorningBrief(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('1 post scheduled today');
++    expect(digest.html).toContain('vento post');
++    expect(digest.html).not.toContain('limited post');
++  });
++
++  it('aggregates across all businesses when biz is empty string', () => {
++    const posts: SeedPost[] = [
++      post({ biz: 'vento', status: 'scheduled', day: key(0) }),
++      post({ biz: 'limited', status: 'scheduled', day: key(0) }),
++    ];
++    const digest = buildMorningBrief(posts, '', NOW);
++    expect(digest.summaryLine).toContain('2 posts scheduled today');
++  });
++});
+diff --git a/lib/rituals/handlers/morningBrief.ts b/lib/rituals/handlers/morningBrief.ts
+new file mode 100644
+index 0000000..436698c
+--- /dev/null
++++ b/lib/rituals/handlers/morningBrief.ts
+@@ -0,0 +1,88 @@
++// Pure digest builder for the "Morning Brief" ritual. Kept free of side
++// effects (no I/O) so it's unit-testable in isolation — the execution layer
++// (lib/rituals/run.ts) handles loading posts and sending the email.
++
++import type { SeedPost } from '@/lib/seed/types';
++import { dateFromKey, dateKeyFromDate } from '@/lib/posts/dates';
++import { escapeHtml, type Digest } from '@/lib/rituals/handlers/weeklyAnalytics';
++
++export type { Digest };
++
++/** A post in `approval` whose scheduled day is this many days (or more) in
++ * the past counts as a stale approval — nobody signed off before its slot. */
++const STALE_APPROVAL_DAYS = 2;
++const MS_PER_DAY = 24 * 60 * 60 * 1000;
++
++function matchesBiz(post: SeedPost, biz: string): boolean {
++  return !biz || post.biz === biz;
++}
++
++function postLabel(post: SeedPost): string {
++  return (post.title || post.caption || 'Untitled').slice(0, 80);
++}
++
++/**
++ * Today's scheduled posts, drafts awaiting review (`status: 'approval'`),
++ * and stale approvals — approval-status posts whose scheduled day is more
++ * than `STALE_APPROVAL_DAYS` in the past relative to `now`.
++ */
++export function buildMorningBrief(posts: SeedPost[], biz: string, now: Date): Digest {
++  const todayKey = dateKeyFromDate(now);
++  const scoped = posts.filter((p) => matchesBiz(p, biz));
++
++  const todayScheduled = scoped.filter((p) => p.status === 'scheduled' && p.day === todayKey);
++  const awaitingReview = scoped.filter((p) => p.status === 'approval');
++  const staleApprovals = awaitingReview.filter((p) => {
++    const ageDays = Math.floor((now.getTime() - dateFromKey(p.day).getTime()) / MS_PER_DAY);
++    return ageDays > STALE_APPROVAL_DAYS;
++  });
++
++  const bizLabel = biz || 'all businesses';
++  const subject = `Morning brief — ${bizLabel}`;
++
++  const scheduledPhrase = `${todayScheduled.length} post${todayScheduled.length === 1 ? '' : 's'} scheduled today`;
++  const reviewPhrase = `${awaitingReview.length} awaiting review`;
++  const stalePhrase =
++    staleApprovals.length > 0 ? ` (${staleApprovals.length} stale — overdue for approval)` : '';
++
++  const summaryLine =
++    todayScheduled.length === 0 && awaitingReview.length === 0
++      ? `Nothing scheduled today and nothing awaiting review for ${bizLabel}.`
++      : `${scheduledPhrase} for ${bizLabel}; ${reviewPhrase}${stalePhrase}.`;
++
++  const htmlLines: string[] = [
++    `<h2>Morning brief — ${escapeHtml(bizLabel)}</h2>`,
++    `<p>${scheduledPhrase}.</p>`,
++  ];
++  if (todayScheduled.length > 0) {
++    htmlLines.push(
++      `<ul>${todayScheduled
++        .map((p) => `<li>${escapeHtml(postLabel(p))} — ${escapeHtml(p.time)} (${escapeHtml(p.pl)})</li>`)
++        .join('')}</ul>`
++    );
++  }
++  htmlLines.push(`<p>${reviewPhrase}.</p>`);
++  if (staleApprovals.length > 0) {
++    htmlLines.push(
++      `<p><strong>Heads up:</strong> ${staleApprovals.length} draft(s) have been awaiting approval for ${STALE_APPROVAL_DAYS}+ days.</p>`
++    );
++  }
++
++  const textLines: string[] = [`Morning brief — ${bizLabel}`, `${scheduledPhrase}.`];
++  if (todayScheduled.length > 0) {
++    textLines.push(...todayScheduled.map((p) => `- ${postLabel(p)} — ${p.time} (${p.pl})`));
++  }
++  textLines.push(`${reviewPhrase}.`);
++  if (staleApprovals.length > 0) {
++    textLines.push(
++      `Heads up: ${staleApprovals.length} draft(s) have been awaiting approval for ${STALE_APPROVAL_DAYS}+ days.`
++    );
++  }
++
++  return {
++    subject,
++    summaryLine,
++    html: htmlLines.join('\n'),
++    text: textLines.join('\n'),
++  };
++}
+diff --git a/lib/rituals/handlers/weeklyAnalytics.test.ts b/lib/rituals/handlers/weeklyAnalytics.test.ts
+new file mode 100644
+index 0000000..f48a37e
+--- /dev/null
++++ b/lib/rituals/handlers/weeklyAnalytics.test.ts
+@@ -0,0 +1,114 @@
++import { describe, expect, it } from 'vitest';
++import { buildWeeklyDigest } from './weeklyAnalytics';
++import type { SeedPost } from '@/lib/seed/types';
++import { dateKeyFromDate, addDays } from '@/lib/posts/dates';
++
++// Fixed "now" so day-key math is deterministic. Wednesday.
++const NOW = new Date(2026, 6, 15); // 2026-07-15 (local)
++
++function key(offsetDays: number): number {
++  return dateKeyFromDate(addDays(NOW, offsetDays));
++}
++
++function post(overrides: Partial<SeedPost> = {}): SeedPost {
++  return {
++    id: crypto.randomUUID(),
++    biz: 'vento',
++    pl: 'ig',
++    type: 'Post',
++    day: key(0),
++    time: '10:00',
++    status: 'published',
++    title: 'A post',
++    camp: '',
++    er: '',
++    reach: '',
++    ...overrides,
++  };
++}
++
++describe('buildWeeklyDigest', () => {
++  it('counts published posts in the last 7 days and scheduled in the next 7', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'published', day: key(-2), er: '3.0' }),
++      post({ status: 'published', day: key(-6), er: '1.0' }),
++      post({ status: 'published', day: key(-10), er: '9.0' }), // outside window
++      post({ status: 'scheduled', day: key(1) }),
++      post({ status: 'scheduled', day: key(7) }),
++      post({ status: 'scheduled', day: key(3) }),
++      post({ status: 'scheduled', day: key(10) }), // outside window
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('2 posts published');
++    expect(digest.summaryLine).toContain('3 scheduled next week');
++  });
++
++  it('selects the top post by numeric er within the published window', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'published', day: key(-1), er: '2.1', title: 'low' }),
++      post({ status: 'published', day: key(-2), er: '8.4', title: 'winner' }),
++      post({ status: 'published', day: key(-3), er: '5.0', title: 'mid' }),
++      post({ status: 'published', day: key(-10), er: '99', title: 'outside window' }),
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('winner');
++    expect(digest.html).toContain('winner');
++  });
++
++  it('produces a "nothing published" summary for an empty week', () => {
++    const posts: SeedPost[] = [post({ status: 'published', day: key(-10) })];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toMatch(/nothing published/i);
++  });
++
++  it('flags a scheduling gap when next week is thin', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'published', day: key(-1), er: '3.0' }),
++      post({ status: 'scheduled', day: key(1) }),
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toMatch(/schedule looks thin/i);
++    expect(digest.html).toMatch(/heads up/i);
++  });
++
++  it('does not flag a gap when next week is well-scheduled', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'published', day: key(-1), er: '3.0' }),
++      post({ status: 'scheduled', day: key(1) }),
++      post({ status: 'scheduled', day: key(2) }),
++      post({ status: 'scheduled', day: key(3) }),
++      post({ status: 'scheduled', day: key(4) }),
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).not.toMatch(/schedule looks thin/i);
++    expect(digest.html).not.toMatch(/heads up/i);
++  });
++
++  it('scopes to the requested business, ignoring other businesses', () => {
++    const posts: SeedPost[] = [
++      post({ biz: 'vento', status: 'published', day: key(-1), er: '3.0' }),
++      post({ biz: 'limited', status: 'published', day: key(-1), er: '9.9', title: 'other biz' }),
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('1 post published');
++    expect(digest.summaryLine).not.toContain('other biz');
++  });
++
++  it('aggregates across all businesses when biz is empty string', () => {
++    const posts: SeedPost[] = [
++      post({ biz: 'vento', status: 'published', day: key(-1), er: '3.0' }),
++      post({ biz: 'limited', status: 'published', day: key(-1), er: '9.9' }),
++    ];
++    const digest = buildWeeklyDigest(posts, '', NOW);
++    expect(digest.summaryLine).toContain('2 posts published');
++  });
++
++  it('ignores posts with a non-numeric er when picking the top post', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'published', day: key(-1), er: '', title: 'no-er' }),
++      post({ status: 'published', day: key(-2), er: '4.0', title: 'has-er' }),
++    ];
++    const digest = buildWeeklyDigest(posts, 'vento', NOW);
++    expect(digest.summaryLine).toContain('has-er');
++  });
++});
+diff --git a/lib/rituals/handlers/weeklyAnalytics.ts b/lib/rituals/handlers/weeklyAnalytics.ts
+new file mode 100644
+index 0000000..8e96791
+--- /dev/null
++++ b/lib/rituals/handlers/weeklyAnalytics.ts
+@@ -0,0 +1,117 @@
++// Pure digest builder for the "Weekly Analytics" ritual. Kept free of side
++// effects (no I/O) so it's unit-testable in isolation — the execution layer
++// (lib/rituals/run.ts) handles loading posts and sending the email.
++
++import type { SeedPost } from '@/lib/seed/types';
++import { addDays, dateKeyFromDate } from '@/lib/posts/dates';
++
++export interface Digest {
++  subject: string;
++  /** One-liner stored on the `ritual_run` row (shown in System Activity). */
++  summaryLine: string;
++  html: string;
++  text: string;
++}
++
++/** Below this many posts scheduled for the coming week, flag a scheduling gap. */
++const GAP_THRESHOLD = 3;
++
++export function escapeHtml(s: string): string {
++  return s
++    .replace(/&/g, '&amp;')
++    .replace(/</g, '&lt;')
++    .replace(/>/g, '&gt;')
++    .replace(/"/g, '&quot;');
++}
++
++function matchesBiz(post: SeedPost, biz: string): boolean {
++  return !biz || post.biz === biz;
++}
++
++function postLabel(post: SeedPost): string {
++  return (post.title || post.caption || 'Untitled').slice(0, 80);
++}
++
++/**
++ * Summarize the 7 days ending at `now` for `biz` ('' = all businesses):
++ * how many posts published, the top post by numeric `er`, how many are
++ * scheduled in the *next* 7 days, and whether that next week looks thin.
++ */
++export function buildWeeklyDigest(posts: SeedPost[], biz: string, now: Date): Digest {
++  const windowStart = dateKeyFromDate(addDays(now, -6));
++  const windowEnd = dateKeyFromDate(now);
++  const nextStart = dateKeyFromDate(addDays(now, 1));
++  const nextEnd = dateKeyFromDate(addDays(now, 7));
++
++  const published = posts.filter(
++    (p) =>
++      p.status === 'published' &&
++      matchesBiz(p, biz) &&
++      p.day >= windowStart &&
++      p.day <= windowEnd
++  );
++  const scheduledNextWeek = posts.filter(
++    (p) =>
++      p.status === 'scheduled' &&
++      matchesBiz(p, biz) &&
++      p.day >= nextStart &&
++      p.day <= nextEnd
++  );
++
++  const topPost = published.reduce<SeedPost | null>((best, p) => {
++    const er = Number(p.er);
++    if (p.er === '' || !Number.isFinite(er)) return best;
++    if (!best || er > Number(best.er)) return p;
++    return best;
++  }, null);
++
++  const hasGap = scheduledNextWeek.length < GAP_THRESHOLD;
++  const bizLabel = biz || 'all businesses';
++  const subject = `Weekly analytics digest — ${bizLabel}`;
++
++  const postCountPhrase = `${published.length} post${published.length === 1 ? '' : 's'} published this week`;
++  const topPhrase = topPost ? ` Top: "${postLabel(topPost)}" (${topPost.er}% ER).` : '';
++  const scheduledPhrase = `${scheduledNextWeek.length} scheduled next week${hasGap ? ' — schedule looks thin' : ''}.`;
++
++  const summaryLine =
++    published.length === 0
++      ? `Nothing published this week for ${bizLabel}. ${scheduledPhrase}`
++      : `${postCountPhrase} for ${bizLabel}.${topPhrase} ${scheduledPhrase}`;
++
++  const htmlLines: string[] = [
++    `<h2>Weekly analytics — ${escapeHtml(bizLabel)}</h2>`,
++    `<p>${postCountPhrase}.</p>`,
++  ];
++  if (topPost) {
++    htmlLines.push(
++      `<p>Top post: <strong>${escapeHtml(postLabel(topPost))}</strong> — ${escapeHtml(topPost.er)}% ER on ${escapeHtml(topPost.pl)}.</p>`
++    );
++  }
++  htmlLines.push(`<p>${scheduledNextWeek.length} post(s) scheduled for the next 7 days.</p>`);
++  if (hasGap) {
++    htmlLines.push(
++      `<p><strong>Heads up:</strong> next week's schedule looks thin (fewer than ${GAP_THRESHOLD} posts scheduled).</p>`
++    );
++  }
++
++  const textLines: string[] = [
++    `Weekly analytics — ${bizLabel}`,
++    `${postCountPhrase}.`,
++  ];
++  if (topPost) {
++    textLines.push(`Top post: ${postLabel(topPost)} — ${topPost.er}% ER on ${topPost.pl}.`);
++  }
++  textLines.push(`${scheduledNextWeek.length} post(s) scheduled for the next 7 days.`);
++  if (hasGap) {
++    textLines.push(
++      `Heads up: next week's schedule looks thin (fewer than ${GAP_THRESHOLD} posts scheduled).`
++    );
++  }
++
++  return {
++    subject,
++    summaryLine,
++    html: htmlLines.join('\n'),
++    text: textLines.join('\n'),
++  };
++}
+diff --git a/lib/rituals/registry.ts b/lib/rituals/registry.ts
+index 27339eb..f1fa5c8 100644
+--- a/lib/rituals/registry.ts
++++ b/lib/rituals/registry.ts
+@@ -13,30 +13,29 @@ export interface RitualDefinition {
+ export const RITUAL_DEFINITIONS: RitualDefinition[] = [
+   {
+     type: 'repurpose-winners',
+     label: 'Repurpose Winners',
+     group: 'Cross-platform',
+     description: 'Turns your best post into a fresh draft for another platform.',
+     available: true,
+   },
+-  // Clearly-marked coming-soon entries (available: false):
+   {
+     type: 'weekly-analytics',
+     label: 'Weekly Analytics',
+     group: 'Cross-platform',
+     description: 'A weekly digest of what published and what worked.',
+-    available: false,
++    available: true,
+   },
+   {
+     type: 'morning-brief',
+     label: 'Morning Brief',
+     group: 'Daily',
+     description: 'A morning summary of today’s schedule and pending reviews.',
+-    available: false,
++    available: true,
+   },
+ ];
+ 
+ /** Look up a definition by type. */
+ export function ritualDefinition(type: string): RitualDefinition | undefined {
+   return RITUAL_DEFINITIONS.find((d) => d.type === type);
+ }
+ 
+diff --git a/lib/rituals/run.test.ts b/lib/rituals/run.test.ts
+index 4b65a78..51756c3 100644
+--- a/lib/rituals/run.test.ts
++++ b/lib/rituals/run.test.ts
+@@ -110,20 +110,20 @@ describe('runEnabledRituals', () => {
+     const runs = await runEnabledRituals(supabase, USER, {
+       handlers: { 'repurpose-winners': handler },
+     });
+ 
+     expect(runs).toHaveLength(1);
+     expect(runs[0].status).toBe('failed');
+   });
+ 
+-  it('skips unknown / coming-soon ritual types', async () => {
++  it('skips unknown ritual types and types with no registered handler', async () => {
+     mockedListRituals.mockResolvedValue([
+-      ritual({ type: 'weekly-analytics' }), // available: false
+-      ritual({ type: 'made-up-type' }), // unknown
++      ritual({ type: 'made-up-type' }), // not in the registry — isRitualAvailable() is false
++      ritual({ type: 'weekly-analytics' }), // in the registry, but no handler passed below
+     ]);
+     const handler: RitualHandler = vi.fn();
+ 
+     const runs = await runEnabledRituals(supabase, USER, {
+       handlers: { 'repurpose-winners': handler },
+     });
+ 
+     expect(handler).not.toHaveBeenCalled();
+diff --git a/lib/rituals/run.ts b/lib/rituals/run.ts
+index 3dc00c2..4323825 100644
+--- a/lib/rituals/run.ts
++++ b/lib/rituals/run.ts
+@@ -2,21 +2,24 @@
+ //
+ // `runEnabledRituals` is the cron entry point: it loads the user's enabled
+ // rituals (or a single requested type), dispatches each through a
+ // type → handler map, records a `ritual_run` row per result, and returns the
+ // runs. `runRepurposeWinners` is the one real handler.
+ 
+ import type { SupabaseClient } from '@supabase/supabase-js';
+ import { getBusinesses, getPosts, postRowToApp, upsertPost } from '@/lib/db/queries';
+-import { dateKeyFromDate } from '@/lib/posts/dates';
++import { addDays, dateKeyFromDate } from '@/lib/posts/dates';
+ import type { SeedPost } from '@/lib/seed/types';
+ import { adaptCaption } from '@/lib/ai/adaptCaption';
++import { hasEmail, sendEmail } from '@/lib/notify/email';
+ import { isRitualAvailable, ritualDefinition } from '@/lib/rituals/registry';
+ import { planRepurpose } from '@/lib/rituals/handlers/repurposeWinners';
++import { buildWeeklyDigest } from '@/lib/rituals/handlers/weeklyAnalytics';
++import { buildMorningBrief } from '@/lib/rituals/handlers/morningBrief';
+ import {
+   insertRitualRun,
+   listRituals,
+   type RitualRunRecord,
+ } from '@/lib/rituals/queries';
+ 
+ export interface RitualResult {
+   status: 'ok' | 'noop' | 'failed';
+@@ -24,16 +27,18 @@ export interface RitualResult {
+   detail: Record<string, unknown>;
+ }
+ 
+ export interface RitualHandlerContext {
+   supabase: SupabaseClient;
+   userId: string;
+   /** Configured business slug; '' means account-level (run all businesses). */
+   biz: string;
++  /** Recipient for best-effort email notifications; absent when unknown (e.g. cron). */
++  userEmail?: string;
+ }
+ 
+ export type RitualHandler = (ctx: RitualHandlerContext) => Promise<RitualResult>;
+ 
+ /**
+  * Find each business's top published post and draft an adapted version for a
+  * different platform. Account-level ('') runs every business the user owns.
+  */
+@@ -97,25 +102,114 @@ export async function runRepurposeWinners(ctx: RitualHandlerContext): Promise<Ri
+     summary:
+       drafts.length === 1
+         ? `Drafted 1 repurposed post for ${platforms}.`
+         : `Drafted ${drafts.length} repurposed posts (${platforms}).`,
+     detail: { drafts },
+   };
+ }
+ 
++/**
++ * Weekly digest of what published and what's coming up. Account-level ('')
++ * aggregates across every business the user owns. Emails best-effort when
++ * `ctx.userEmail` is known and Resend is configured — the `ritual_run` row
++ * (via `summary`) is the guaranteed output either way.
++ */
++export async function runWeeklyAnalytics(ctx: RitualHandlerContext): Promise<RitualResult> {
++  const { supabase, biz, userEmail } = ctx;
++
++  const bizList: string[] = biz ? [biz] : (await getBusinesses(supabase)).map((b) => b.slug);
++  if (bizList.length === 0) {
++    return { status: 'noop', summary: 'No businesses to report on.', detail: {} };
++  }
++
++  const posts: SeedPost[] = (await getPosts(supabase)).map(postRowToApp);
++  const now = new Date();
++  const digest = buildWeeklyDigest(posts, biz, now);
++
++  // Same 7-day-back / 7-day-forward windows buildWeeklyDigest uses internally —
++  // "nothing to report" means neither window has anything for this scope.
++  const windowStart = dateKeyFromDate(addDays(now, -6));
++  const windowEnd = dateKeyFromDate(now);
++  const nextStart = dateKeyFromDate(addDays(now, 1));
++  const nextEnd = dateKeyFromDate(addDays(now, 7));
++  const hasActivity = posts.some((p) => {
++    if (biz !== '' && p.biz !== biz) return false;
++    if (p.status === 'published' && p.day >= windowStart && p.day <= windowEnd) return true;
++    if (p.status === 'scheduled' && p.day >= nextStart && p.day <= nextEnd) return true;
++    return false;
++  });
++  if (!hasActivity) {
++    return { status: 'noop', summary: 'Nothing to report this week.', detail: {} };
++  }
++
++  let emailed = false;
++  if (userEmail && hasEmail()) {
++    const result = await sendEmail({
++      to: userEmail,
++      subject: digest.subject,
++      html: digest.html,
++      text: digest.text,
++    });
++    emailed = result.sent;
++  }
++
++  return { status: 'ok', summary: digest.summaryLine, detail: { emailed } };
++}
++
++/**
++ * Today's schedule + pending reviews, every morning. Account-level ('')
++ * aggregates across every business the user owns. Emails best-effort when
++ * `ctx.userEmail` is known and Resend is configured — the `ritual_run` row
++ * (via `summary`) is the guaranteed output either way.
++ */
++export async function runMorningBrief(ctx: RitualHandlerContext): Promise<RitualResult> {
++  const { supabase, biz, userEmail } = ctx;
++
++  const posts: SeedPost[] = (await getPosts(supabase)).map(postRowToApp);
++  const now = new Date();
++  const digest = buildMorningBrief(posts, biz, now);
++
++  const todayKey = dateKeyFromDate(now);
++  const hasActivity = posts.some(
++    (p) =>
++      (biz === '' || p.biz === biz) &&
++      ((p.status === 'scheduled' && p.day === todayKey) || p.status === 'approval')
++  );
++  if (!hasActivity) {
++    return { status: 'noop', summary: 'Nothing to report this morning.', detail: {} };
++  }
++
++  let emailed = false;
++  if (userEmail && hasEmail()) {
++    const result = await sendEmail({
++      to: userEmail,
++      subject: digest.subject,
++      html: digest.html,
++      text: digest.text,
++    });
++    emailed = result.sent;
++  }
++
++  return { status: 'ok', summary: digest.summaryLine, detail: { emailed } };
++}
++
+ export const RITUAL_HANDLERS: Record<string, RitualHandler> = {
+   'repurpose-winners': runRepurposeWinners,
++  'weekly-analytics': runWeeklyAnalytics,
++  'morning-brief': runMorningBrief,
+ };
+ 
+ export interface RunEnabledOptions {
+   /** Run only this ritual type (used by the "Run now" button). */
+   type?: string;
+   /** Scope to this business slug. */
+   biz?: string;
++  /** Recipient for best-effort email notifications; threaded into each handler's ctx. */
++  userEmail?: string;
+   /** Override handlers (test seam). */
+   handlers?: Record<string, RitualHandler>;
+ }
+ 
+ /**
+  * Cron / "Run now" entry point. Loads enabled rituals (or the single requested
+  * type), dispatches available handlers, logs one `ritual_run` per result, and
+  * returns the recorded runs. Unknown or `available:false` types are skipped.
+@@ -145,17 +239,17 @@ export async function runEnabledRituals(
+ 
+   for (const target of targets) {
+     if (!isRitualAvailable(target.type)) continue;
+     const handler = handlers[target.type];
+     if (!handler) continue;
+ 
+     let result: RitualResult;
+     try {
+-      result = await handler({ supabase, userId, biz: target.biz });
++      result = await handler({ supabase, userId, biz: target.biz, userEmail: opts.userEmail });
+     } catch (err) {
+       result = {
+         status: 'failed',
+         summary: `${ritualDefinition(target.type)?.label ?? target.type} failed.`,
+         detail: { error: err instanceof Error ? err.message : String(err) },
+       };
+     }
+ 

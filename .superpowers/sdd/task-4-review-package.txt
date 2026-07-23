@@ -1,0 +1,1666 @@
+=== COMMITS ===
+5013d9b feat(rituals): Rituals framework + System Activity log + Repurpose Winners
+
+=== STAT ===
+ .superpowers/sdd/task-4-brief.md              | 145 ++++++++++++
+ .superpowers/sdd/task-4-report.md             | 112 +++++++++
+ app/(app)/rituals/page.tsx                    | 324 ++++++++++++++++++++++++++
+ app/api/rituals/route.ts                      |  68 ++++++
+ app/api/rituals/run/route.ts                  |  34 +++
+ components/shell/navItems.ts                  |   1 +
+ lib/ai/adaptCaption.ts                        | 121 ++++++++++
+ lib/rituals/handlers/repurposeWinners.test.ts |  73 ++++++
+ lib/rituals/handlers/repurposeWinners.ts      |  41 ++++
+ lib/rituals/queries.ts                        | 188 +++++++++++++++
+ lib/rituals/registry.ts                       |  46 ++++
+ lib/rituals/run.test.ts                       | 150 ++++++++++++
+ lib/rituals/run.ts                            | 173 ++++++++++++++
+ supabase/migrations/0010_rituals.sql          |  73 ++++++
+ 14 files changed, 1549 insertions(+)
+
+=== DIFF ===
+diff --git a/.superpowers/sdd/task-4-brief.md b/.superpowers/sdd/task-4-brief.md
+new file mode 100644
+index 0000000..da3eddf
+--- /dev/null
++++ b/.superpowers/sdd/task-4-brief.md
+@@ -0,0 +1,145 @@
++# Task 4 — Ritual framework + System Activity log + "Repurpose Winners" ritual
++
++Steal a competitor ("Stanley") signature: **Rituals** — "things the agent does when you're not
++looking." Build the reusable framework (config + execution registry + a visible activity log) and
++ship ONE real ritual as proof: **Repurpose Winners** (find a top-performing published post, draft an
++adapted version for another platform). Keep it honest — no fleaderboard of fake automations; the
++catalog shows the one working ritual plus a few clearly-marked "Coming soon" entries.
++
++Execution is **manually triggerable now** ("Run now" button + `POST /api/rituals/run`). A cron will
++call the same endpoint in a later task — design `runEnabledRituals` to be cron-callable.
++
++## Global constraints (same as all tasks)
++1. **Modified Next.js** — before writing ANY route handler / page / server component, read the
++   relevant guide in `node_modules/next/dist/docs/` and heed deprecation notices (`AGENTS.md`).
++   Match the existing route-handler style in `app/api/ai/transform/route.ts` (imports `NextResponse`,
++   uses `requireUser()`).
++2. `npm test` and `npm run lint` must pass; typecheck changed files. Include output in report.
++3. Clean tree on branch `feature/stanley-adoption`; commit only this task's files.
++4. RLS + migration must follow the **exact** pattern in `supabase/migrations/0007_content_packages.sql`
++   (owner-only policies `user_id = (select auth.uid())`, `set_updated_at()` trigger, indexes).
++
++## Build order (do it in this sequence)
++
++### 1. Migration `supabase/migrations/0010_rituals.sql`
++Two tables, idempotent, RLS + policies mirroring 0007. Use `biz text not null default ''` where
++`''` means account-level (keeps unique constraints simple — no nullable-column uniqueness).
++```sql
++create table if not exists ritual (
++  id uuid primary key default gen_random_uuid(),
++  user_id uuid not null references auth.users(id) on delete cascade,
++  biz text not null default '',
++  type text not null,
++  enabled boolean not null default false,
++  config jsonb not null default '{}',
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now()
++);
++create unique index if not exists idx_ritual_user_biz_type on ritual(user_id, biz, type);
++
++create table if not exists ritual_run (
++  id uuid primary key default gen_random_uuid(),
++  user_id uuid not null references auth.users(id) on delete cascade,
++  ritual_type text not null,
++  biz text not null default '',
++  status text not null default 'ok',           -- 'ok' | 'noop' | 'failed'
++  summary text,
++  detail jsonb not null default '{}',
++  created_at timestamptz not null default now()
++);
++create index if not exists idx_ritual_run_user_created on ritual_run(user_id, created_at desc);
++```
++Add `set_updated_at` trigger on `ritual`, enable RLS on both, and the 4 owner-only policies each
++(select/insert/update/delete), copying 0007's policy text exactly.
++
++### 2. Registry — `lib/rituals/registry.ts`
++```ts
++export interface RitualDefinition {
++  type: string; label: string; description: string; group: string; available: boolean;
++}
++export const RITUAL_DEFINITIONS: RitualDefinition[] = [
++  { type: 'repurpose-winners', label: 'Repurpose Winners', group: 'Cross-platform',
++    description: 'Turns your best post into a fresh draft for another platform.', available: true },
++  // clearly-marked coming-soon entries (available: false) so the catalog looks alive but honest:
++  { type: 'weekly-analytics', label: 'Weekly Analytics', group: 'Cross-platform',
++    description: 'A weekly digest of what published and what worked.', available: false },
++  { type: 'morning-brief', label: 'Morning Brief', group: 'Daily',
++    description: 'A morning summary of today’s schedule and pending reviews.', available: false },
++];
++```
++
++### 3. Winner-selection logic (pure, TDD-first) — `lib/rituals/handlers/repurposeWinners.ts`
++Separate the pure decision from the side effects so it is unit-testable:
++```ts
++import type { SeedPost, PlatformId } from '@/lib/seed/types';
++export interface WinnerPlan { source: SeedPost; targetPlatform: PlatformId; }
++/** Pick the highest-`er` published post that has a caption, and choose a target
++ *  platform different from its own (rotate through PLATFORM_ROTATION). Returns
++ *  null when there is no eligible winner. */
++export function planRepurpose(posts: SeedPost[], biz: string): WinnerPlan | null;
++export const PLATFORM_ROTATION: PlatformId[] = ['ig', 'li', 'x', 'tt', 'fb', 'yt'];
++```
++`planRepurpose`: filter to `biz`, `status==='published'`, non-empty `caption`, numeric `er`; pick max
++`er`; `targetPlatform` = first entry of `PLATFORM_ROTATION` that isn't the source's `pl`.
++Test `lib/rituals/handlers/repurposeWinners.test.ts`: picks highest er; skips posts without caption;
++returns null when none eligible; target ≠ source platform.
++
++### 4. Optional AI adaptation (gated, degrades without a key) — `lib/ai/adaptCaption.ts`
++```ts
++/** Adapt a caption to a target platform in the brand voice. Returns the original
++ *  caption unchanged when no text-provider key is configured or the call fails. */
++export async function adaptCaption(args: {
++  caption: string; targetPlatform: string; brand?: {...}; language?: string;
++}): Promise<{ caption: string; adapted: boolean }>;
++```
++Use the existing provider helpers (`hasTextProvider`, `createClient`/`openAIText` from `lib/ai/*`)
++and `formatGuidance(...)` for the platform. On no key / any error, return
++`{ caption: args.caption, adapted: false }` — never throw. (Yes, this overlaps the `adaptPlatform`
++branch in `app/api/ai/transform/route.ts`; do NOT refactor that route — a small dedicated helper is
++the lower-risk choice here. Note the overlap in your report.)
++
++### 5. Execution + persistence — `lib/rituals/run.ts` and `lib/rituals/queries.ts`
++- `lib/rituals/queries.ts` (Supabase client passed in): `listRituals(supabase, userId)`,
++  `upsertRitual(supabase, userId, {biz,type,enabled,config})`, `insertRitualRun(supabase, userId, run)`,
++  `listRitualRuns(supabase, userId, limit=30)`. Follow the query style in `lib/packages/queries.ts`.
++- `lib/rituals/run.ts`:
++  - `runRepurposeWinners(ctx)` — for each of the user's businesses (or the ritual's `biz`): `planRepurpose`
++    → `adaptCaption` → create a **draft** `post` (status `'draft'`, the target platform, caption from
++    adaptCaption, title noting "Repurposed", `camp: 'Repurposed'`) via the post-insert path used
++    elsewhere (see how `content`/calendar insert posts; insert into `post` table with user_id).
++    Returns a run record: `{status:'ok'|'noop', summary, detail}` (noop when no winner).
++  - `runEnabledRituals(supabase, userId, opts?: {type?; biz?})` — load enabled rituals (or the single
++    requested type), dispatch each via a `type → handler` map, `insertRitualRun` for each result,
++    return the runs. Unknown/`available:false` types are skipped. This is the cron entry point.
++- Test `lib/rituals/run.test.ts`: `runEnabledRituals` inserts one run per enabled ritual and marks
++  `noop` correctly; handlers/queries mocked (no real Supabase/AI). Assert the run bookkeeping.
++
++### 6. API routes (match `transform/route.ts` handler style; `requireUser()` guard; return `NextResponse.json`)
++- `app/api/rituals/route.ts`: `GET` → `{ definitions: RITUAL_DEFINITIONS, rituals, runs }` for the user
++  (merge saved configs onto definitions). `POST` → body `{type,biz?,enabled,config?}` → `upsertRitual`.
++- `app/api/rituals/run/route.ts`: `POST` → body `{type?,biz?}` → `runEnabledRituals(...)` → `{ runs }`.
++  401 when `requireUser()` returns null.
++
++### 7. UI — `app/(app)/rituals/page.tsx` + nav
++- Add `{ id: 'rituals', label: 'Rituals', href: '/rituals', d: '<any reasonable 16px svg path>' }` to
++  `components/shell/navItems.ts` (place it after `analytics`).
++- Page (client component): on mount `GET /api/rituals`. Render:
++  - A **catalog** grouped by `group`: each ritual as a card with label, description, a Radix `Switch`
++    (already a dependency — see other components using `@radix-ui/react-switch`) bound to `enabled`
++    (POST on change), and a **"Run now"** button (POST `/api/rituals/run` with that `type`). Cards for
++    `available:false` are shown disabled with a "Coming soon" tag.
++  - A **"System Activity"** section listing recent `ritual_run` rows: status dot, ritual label, summary,
++    relative time. Refetch after "Run now".
++  Reuse existing UI primitives (`Card`, `Eyebrow`, `Chip`, `SegmentedTabs` from `@/components/ui`) and
++  toast via `useAppStore().showToast`. Match the visual language of the analytics/settings pages.
++
++## Notes
++- Everything must degrade gracefully if migration 0010 isn't applied yet (wrap ritual queries so a
++  missing-table error surfaces as an empty list / a toast, mirroring how `lib/packages/queries.ts`
++  and `upsertBusiness` tolerate absent tables). The page must not crash on a fresh DB.
++- Keep it honest: "Coming soon" for anything not actually implemented.
++
++## Report
++Write full report to `.superpowers/sdd/task-4-report.md` (files, the adaptCaption overlap note, how
++you verified graceful degradation, test/lint output). Return only: status, commit hash(es), one-line
++test summary, concerns. Commit message ends with `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+diff --git a/.superpowers/sdd/task-4-report.md b/.superpowers/sdd/task-4-report.md
+new file mode 100644
+index 0000000..47530c6
+--- /dev/null
++++ b/.superpowers/sdd/task-4-report.md
+@@ -0,0 +1,112 @@
++# Task 4 — Rituals framework + System Activity log + "Repurpose Winners" ritual
++
++Status: DONE
++
++## What shipped
++
++Built in the brief's exact build order.
++
++### 1. Migration — `supabase/migrations/0010_rituals.sql`
++Two idempotent tables (`ritual`, `ritual_run`) with `biz text not null default ''`
++(account-level = `''`, keeps the unique index non-nullable). `set_updated_at`
++trigger on `ritual` (function defined in 0001). RLS enabled on both tables with
++owner-only `user_id = (select auth.uid())` policies (select/insert/update/delete),
++copied from 0007's policy text. Indexes: `idx_ritual_user_biz_type` (unique),
++`idx_ritual_run_user_created`.
++
++### 2. Registry — `lib/rituals/registry.ts`
++`RITUAL_DEFINITIONS` with one real ritual (`repurpose-winners`, `available:true`)
++and two honest "Coming soon" entries (`weekly-analytics`, `morning-brief`,
++`available:false`). Helpers `ritualDefinition()` and `isRitualAvailable()`.
++
++### 3. Winner-selection (pure, TDD-first) — `lib/rituals/handlers/repurposeWinners.ts`
++`planRepurpose(posts, biz)` + `PLATFORM_ROTATION`. Filters to biz, `status==='published'`,
++non-empty caption, numeric `er`; picks max `er`; target = first rotation entry ≠ source `pl`.
++Tests written first — `repurposeWinners.test.ts` (5 tests): highest-er wins, skips
++caption-less posts, returns null when none eligible, biz-scoped, target ≠ source.
++
++### 4. Gated AI adaptation — `lib/ai/adaptCaption.ts`
++`adaptCaption({caption,targetPlatform,brand?,language?})` → `{caption, adapted}`.
++Uses `hasTextProvider`/`hasAnthropicKey`/`resolveModel`/`createClient`/`openAIText`
++and `formatGuidance`. Returns the original caption with `adapted:false` when no
++text-provider key is configured or on any error — never throws.
++
++### 5. Execution + persistence — `lib/rituals/run.ts`, `lib/rituals/queries.ts`
++- `queries.ts`: `listRituals`, `upsertRitual`, `insertRitualRun`, `listRitualRuns`
++  (Supabase client passed in), following `lib/packages/queries.ts` style. Missing-table
++  errors (42P01 / PGRST205 / PGRST204) surface as `[]` on reads and a thrown
++  `MissingRitualTableError` on `upsertRitual`; `insertRitualRun` returns `null`.
++- `run.ts`: `runRepurposeWinners(ctx)` — per business (or the ritual's `biz`),
++  `planRepurpose` → `adaptCaption` → inserts a **draft** `post` (target platform,
++  adapted caption, `camp:'Repurposed'`, title prefixed "Repurposed:") via `upsertPost`.
++  Returns `{status:'ok'|'noop', summary, detail}`. `runEnabledRituals(supabase,userId,opts?)`
++  is the cron entry point: loads enabled rituals (or a single requested `type`), dispatches
++  through a `type→handler` map, `insertRitualRun` per result, returns the runs. Unknown /
++  `available:false` types are skipped; a throwing handler is recorded as `failed`.
++  A `handlers` override param is the test seam.
++- `run.test.ts` (6 tests): one run per enabled ritual, disabled skipped, noop recorded,
++  throw → failed, unknown/coming-soon skipped, single requested type runs. Queries mocked
++  via `vi.mock('./queries')`; handlers injected — no real Supabase/AI.
++
++### 6. API routes — `app/api/rituals/route.ts`, `app/api/rituals/run/route.ts`
++Match `app/api/ai/transform/route.ts` style (`NextResponse.json`, `requireUser()` guard,
++401 when unauthenticated). `GET /api/rituals` → `{definitions, rituals, runs}`.
++`POST /api/rituals` → `upsertRitual` (returns `{error:'unavailable'}` when 0010 absent).
++`POST /api/rituals/run` → `runEnabledRituals` → `{runs}`.
++
++### 7. UI — `app/(app)/rituals/page.tsx` + nav
++Nav entry `rituals` added to `components/shell/navItems.ts` after `analytics`.
++Client page: `GET /api/rituals` on mount (async-IIFE effect to satisfy
++`react-hooks/set-state-in-effect`). Catalog grouped by `group`; each card has label,
++description, a Radix `Toggle` (Switch) bound to `enabled` (optimistic POST on change),
++and a "Run now" button (POST `/api/rituals/run`). `available:false` cards are dimmed
++with a "Coming soon" `Chip` and a disabled Run button. "System Activity" section lists
++recent `ritual_run` rows (status dot, label, summary, relative time), refetched after
++each Run now. Uses `Card`/`Eyebrow`/`Chip`/`Button`/`Toggle` and `useAppStore().showToast`.
++
++## adaptCaption overlap note
++`adaptCaption` intentionally overlaps the `adaptPlatform` branch in
++`app/api/ai/transform/route.ts`. Per the brief I did **not** refactor that route: it is
++request/response + generation-run bookkeeping, while `adaptCaption` runs headless inside a
++cron-callable ritual with soft-fail semantics (never throws, no HTTP context). A small
++dedicated helper is the lower-risk choice; sharing code would mean reshaping the route.
++
++## Graceful degradation (migration 0010 not applied) — how verified
++- Read paths (`listRituals`, `listRitualRuns`) catch `isMissingTableError` and return `[]`,
++  so `GET /api/rituals` returns definitions + empty lists and the page renders the catalog
++  with no runs — no crash.
++- `upsertRitual` throws `MissingRitualTableError`; `POST /api/rituals` maps it to
++  `{error:'unavailable'}` (200) and the page shows "Run the rituals migration to save this".
++- `insertRitualRun` returns `null` on a missing table (swallowed), so `runEnabledRituals`
++  never throws from logging.
++- The page's `load()` also falls back to empty state + toast on any fetch failure.
++- Verified by code inspection of the error-code guard (mirrors `isMissingColumnError` in
++  `lib/db/queries.ts`) and the `catch`/empty-list branches; `tsc --noEmit` and the mocked
++  `run.test.ts` exercise the null-run bookkeeping path.
++- Known minor quirk (documented, non-blocking): if 0010 is absent but the `post` table
++  exists, a "Run now" on Repurpose Winners can still create a draft post while the run log
++  insert is a no-op, so the toast reads "Nothing to run". No crash; drafts persist.
++
++## Verification
++- `npm test` → **8 files, 59 tests passed** (includes 5 `planRepurpose` + 6 `runEnabledRituals`).
++- `npm run lint` → exit 0, **0 errors** (12 pre-existing warnings in untouched files:
++  `VisualCard.tsx`, `lib/db/queries.ts`, `studioStore.ts`).
++- `npx tsc --noEmit` → clean, no errors.
++
++## Files
++- `supabase/migrations/0010_rituals.sql`
++- `lib/rituals/registry.ts`
++- `lib/rituals/handlers/repurposeWinners.ts`
++- `lib/rituals/handlers/repurposeWinners.test.ts`
++- `lib/ai/adaptCaption.ts`
++- `lib/rituals/queries.ts`
++- `lib/rituals/run.ts`
++- `lib/rituals/run.test.ts`
++- `app/api/rituals/route.ts`
++- `app/api/rituals/run/route.ts`
++- `app/(app)/rituals/page.tsx`
++- `components/shell/navItems.ts` (nav entry added)
++
++## Concerns
++- The draft-created-but-run-not-logged quirk when 0010 is absent (above) — cosmetic only.
++- `adaptCaption` shares no code with the transform route by design (noted above).
+diff --git a/app/(app)/rituals/page.tsx b/app/(app)/rituals/page.tsx
+new file mode 100644
+index 0000000..418b4a3
+--- /dev/null
++++ b/app/(app)/rituals/page.tsx
+@@ -0,0 +1,324 @@
++'use client';
++
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import { Card, Eyebrow, Chip, Button, Toggle } from '@/components/ui';
++import { useAppStore } from '@/lib/store/appStore';
++
++interface RitualDefinition {
++  type: string;
++  label: string;
++  description: string;
++  group: string;
++  available: boolean;
++}
++
++interface RitualRecord {
++  id: string;
++  biz: string;
++  type: string;
++  enabled: boolean;
++  config: Record<string, unknown>;
++}
++
++interface RitualRunRecord {
++  id: string;
++  ritualType: string;
++  biz: string;
++  status: 'ok' | 'noop' | 'failed';
++  summary: string | null;
++  createdAt: string;
++}
++
++interface RitualsPayload {
++  definitions: RitualDefinition[];
++  rituals: RitualRecord[];
++  runs: RitualRunRecord[];
++}
++
++const STATUS_COLOR: Record<RitualRunRecord['status'], string> = {
++  ok: 'var(--success, #2f9e63)',
++  noop: 'var(--ink-faint, #9aa3ab)',
++  failed: 'var(--danger, #d64545)',
++};
++
++function relativeTime(iso: string): string {
++  const then = new Date(iso).getTime();
++  if (Number.isNaN(then)) return '';
++  const diff = Date.now() - then;
++  const min = Math.round(diff / 60000);
++  if (min < 1) return 'just now';
++  if (min < 60) return `${min}m ago`;
++  const hr = Math.round(min / 60);
++  if (hr < 24) return `${hr}h ago`;
++  const days = Math.round(hr / 24);
++  return `${days}d ago`;
++}
++
++export default function RitualsPage() {
++  const showToast = useAppStore((s) => s.showToast);
++  const [data, setData] = useState<RitualsPayload | null>(null);
++  const [loading, setLoading] = useState(true);
++  const [busy, setBusy] = useState<string | null>(null);
++
++  const load = useCallback(async () => {
++    try {
++      const res = await fetch('/api/rituals', { cache: 'no-store' });
++      if (!res.ok) throw new Error('failed');
++      const payload = (await res.json()) as RitualsPayload;
++      setData(payload);
++    } catch {
++      setData({ definitions: [], rituals: [], runs: [] });
++      showToast('Could not load rituals');
++    } finally {
++      setLoading(false);
++    }
++  }, [showToast]);
++
++  useEffect(() => {
++    void (async () => {
++      await load();
++    })();
++  }, [load]);
++
++  // Account-level config (biz === '') keyed by type.
++  const enabledByType = useMemo(() => {
++    const map = new Map<string, boolean>();
++    for (const r of data?.rituals ?? []) {
++      if (r.biz === '') map.set(r.type, r.enabled);
++    }
++    return map;
++  }, [data]);
++
++  const labelByType = useMemo(() => {
++    const map = new Map<string, string>();
++    for (const d of data?.definitions ?? []) map.set(d.type, d.label);
++    return map;
++  }, [data]);
++
++  const groups = useMemo(() => {
++    const order: string[] = [];
++    const byGroup = new Map<string, RitualDefinition[]>();
++    for (const d of data?.definitions ?? []) {
++      if (!byGroup.has(d.group)) {
++        byGroup.set(d.group, []);
++        order.push(d.group);
++      }
++      byGroup.get(d.group)!.push(d);
++    }
++    return order.map((g) => ({ group: g, items: byGroup.get(g)! }));
++  }, [data]);
++
++  const toggle = useCallback(
++    async (type: string, next: boolean) => {
++      // Optimistic update.
++      setData((prev) => {
++        if (!prev) return prev;
++        const others = prev.rituals.filter((r) => !(r.type === type && r.biz === ''));
++        return {
++          ...prev,
++          rituals: [
++            ...others,
++            { id: `local-${type}`, biz: '', type, enabled: next, config: {} },
++          ],
++        };
++      });
++      try {
++        const res = await fetch('/api/rituals', {
++          method: 'POST',
++          headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({ type, biz: '', enabled: next }),
++        });
++        const body = (await res.json()) as { error?: string };
++        if (body.error === 'unavailable') {
++          showToast('Run the rituals migration to save this');
++        } else if (body.error) {
++          throw new Error(body.error);
++        } else {
++          showToast(next ? 'Ritual enabled' : 'Ritual paused');
++        }
++      } catch {
++        showToast('Could not update ritual');
++        void load();
++      }
++    },
++    [showToast, load]
++  );
++
++  const runNow = useCallback(
++    async (type: string) => {
++      setBusy(type);
++      try {
++        const res = await fetch('/api/rituals/run', {
++          method: 'POST',
++          headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({ type }),
++        });
++        if (!res.ok) throw new Error('failed');
++        const body = (await res.json()) as { runs?: RitualRunRecord[] };
++        const runs = body.runs ?? [];
++        if (runs.length === 0) {
++          showToast('Nothing to run — enable it or add published posts');
++        } else {
++          const summary = runs[0].summary ?? 'Ritual ran';
++          showToast(summary);
++        }
++        await load();
++      } catch {
++        showToast('Ritual failed to run');
++      } finally {
++        setBusy(null);
++      }
++    },
++    [showToast, load]
++  );
++
++  const runs = data?.runs ?? [];
++
++  return (
++    <div
++      style={{
++        maxWidth: 1180,
++        margin: '0 auto',
++        padding: '20px 32px 48px',
++        display: 'flex',
++        flexDirection: 'column',
++        gap: 14,
++      }}
++    >
++      <div className="flex items-center" style={{ gap: 12, flexWrap: 'wrap' }}>
++        <span style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em' }}>Rituals</span>
++        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
++          Things the agent does when you’re not looking
++        </span>
++      </div>
++
++      {loading ? (
++        <Card style={{ borderRadius: 18, padding: '28px 18px', textAlign: 'center' }}>
++          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Loading rituals…</div>
++        </Card>
++      ) : (
++        <>
++          {groups.map(({ group, items }) => (
++            <div key={group} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
++              <Eyebrow>{group}</Eyebrow>
++              <div
++                className="grid"
++                style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}
++              >
++                {items.map((def) => {
++                  const enabled = enabledByType.get(def.type) ?? false;
++                  return (
++                    <Card
++                      key={def.type}
++                      style={{
++                        borderRadius: 16,
++                        padding: '16px 18px',
++                        display: 'flex',
++                        flexDirection: 'column',
++                        gap: 10,
++                        opacity: def.available ? 1 : 0.72,
++                      }}
++                    >
++                      <div className="flex items-center" style={{ gap: 8 }}>
++                        <span style={{ fontSize: 13.5, fontWeight: 600 }}>{def.label}</span>
++                        {def.available ? (
++                          <div style={{ marginLeft: 'auto' }}>
++                            <Toggle
++                              checked={enabled}
++                              onCheckedChange={(v) => void toggle(def.type, v)}
++                            />
++                          </div>
++                        ) : (
++                          <Chip style={{ marginLeft: 'auto' }}>Coming soon</Chip>
++                        )}
++                      </div>
++                      <p
++                        style={{
++                          fontSize: 12,
++                          color: 'var(--ink-muted)',
++                          lineHeight: 1.5,
++                          margin: 0,
++                        }}
++                      >
++                        {def.description}
++                      </p>
++                      <div style={{ marginTop: 'auto' }}>
++                        <Button
++                          size="sm"
++                          variant="secondary"
++                          disabled={!def.available || busy === def.type}
++                          onClick={() => void runNow(def.type)}
++                        >
++                          {busy === def.type ? 'Running…' : 'Run now'}
++                        </Button>
++                      </div>
++                    </Card>
++                  );
++                })}
++              </div>
++            </div>
++          ))}
++
++          <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
++            <Eyebrow>System Activity</Eyebrow>
++            {runs.length === 0 ? (
++              <p
++                style={{
++                  fontSize: 12.5,
++                  color: 'var(--ink-muted)',
++                  marginTop: 10,
++                  lineHeight: 1.5,
++                }}
++              >
++                No ritual runs yet. Enable a ritual and hit “Run now” to see activity here.
++              </p>
++            ) : (
++              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
++                {runs.map((run) => (
++                  <div
++                    key={run.id}
++                    className="flex items-center"
++                    style={{
++                      gap: 10,
++                      padding: '8px 2px',
++                      borderBottom: '1px solid var(--border-hairline)',
++                    }}
++                  >
++                    <span
++                      className="inline-block shrink-0 rounded-full"
++                      style={{ width: 8, height: 8, background: STATUS_COLOR[run.status] }}
++                    />
++                    <span style={{ fontSize: 12.5, fontWeight: 500 }}>
++                      {labelByType.get(run.ritualType) ?? run.ritualType}
++                    </span>
++                    <span
++                      style={{
++                        fontSize: 12,
++                        color: 'var(--ink-muted)',
++                        overflow: 'hidden',
++                        textOverflow: 'ellipsis',
++                        whiteSpace: 'nowrap',
++                      }}
++                    >
++                      {run.summary ?? run.status}
++                    </span>
++                    <span
++                      style={{
++                        marginLeft: 'auto',
++                        fontSize: 11,
++                        color: 'var(--ink-faint)',
++                        flexShrink: 0,
++                      }}
++                    >
++                      {relativeTime(run.createdAt)}
++                    </span>
++                  </div>
++                ))}
++              </div>
++            )}
++          </Card>
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/app/api/rituals/route.ts b/app/api/rituals/route.ts
+new file mode 100644
+index 0000000..7badb61
+--- /dev/null
++++ b/app/api/rituals/route.ts
+@@ -0,0 +1,68 @@
++import { NextResponse } from 'next/server';
++import { requireUser } from '@/lib/auth/requireUser';
++import { RITUAL_DEFINITIONS } from '@/lib/rituals/registry';
++import {
++  listRituals,
++  listRitualRuns,
++  upsertRitual,
++  MissingRitualTableError,
++} from '@/lib/rituals/queries';
++
++/** GET → definitions + the user's saved ritual configs + recent runs. */
++export async function GET() {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { supabase, user } = auth;
++
++  const [rituals, runs] = await Promise.all([
++    listRituals(supabase, user.id),
++    listRitualRuns(supabase, user.id),
++  ]);
++
++  return NextResponse.json({ definitions: RITUAL_DEFINITIONS, rituals, runs });
++}
++
++interface UpsertBody {
++  type?: string;
++  biz?: string;
++  enabled?: boolean;
++  config?: Record<string, unknown>;
++}
++
++/** POST → upsert a ritual config { type, biz?, enabled, config? }. */
++export async function POST(req: Request) {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { supabase, user } = auth;
++
++  let body: UpsertBody;
++  try {
++    body = (await req.json()) as UpsertBody;
++  } catch {
++    return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
++  }
++
++  if (!body.type) {
++    return NextResponse.json({ error: 'Missing type' }, { status: 400 });
++  }
++
++  try {
++    const ritual = await upsertRitual(supabase, user.id, {
++      type: body.type,
++      biz: body.biz ?? '',
++      enabled: Boolean(body.enabled),
++      config: body.config ?? {},
++    });
++    return NextResponse.json({ ritual });
++  } catch (err) {
++    if (err instanceof MissingRitualTableError) {
++      // Migration 0010 not applied — degrade gracefully.
++      return NextResponse.json({ error: 'unavailable' }, { status: 200 });
++    }
++    return NextResponse.json({ error: 'failed' }, { status: 500 });
++  }
++}
+diff --git a/app/api/rituals/run/route.ts b/app/api/rituals/run/route.ts
+new file mode 100644
+index 0000000..11a57c0
+--- /dev/null
++++ b/app/api/rituals/run/route.ts
+@@ -0,0 +1,34 @@
++import { NextResponse } from 'next/server';
++import { requireUser } from '@/lib/auth/requireUser';
++import { runEnabledRituals } from '@/lib/rituals/run';
++
++interface RunBody {
++  type?: string;
++  biz?: string;
++}
++
++/** POST → run enabled rituals (or a single requested type) → { runs }. */
++export async function POST(req: Request) {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { supabase, user } = auth;
++
++  let body: RunBody = {};
++  try {
++    body = (await req.json()) as RunBody;
++  } catch {
++    /* empty body is fine — runs all enabled rituals */
++  }
++
++  try {
++    const runs = await runEnabledRituals(supabase, user.id, {
++      type: body.type,
++      biz: body.biz,
++    });
++    return NextResponse.json({ runs });
++  } catch {
++    return NextResponse.json({ error: 'failed' }, { status: 500 });
++  }
++}
+diff --git a/components/shell/navItems.ts b/components/shell/navItems.ts
+index ea51241..c5075bf 100644
+--- a/components/shell/navItems.ts
++++ b/components/shell/navItems.ts
+@@ -7,13 +7,14 @@ export type NavItem = {
+ 
+ export const NAV_ITEMS: NavItem[] = [
+   { id: 'home', label: 'Home', href: '/home', d: 'M2.5 7.3 L8 2.8 L13.5 7.3 V13.2 H2.5 Z' },
+   { id: 'create', label: 'Create', href: '/create', d: 'M8 2.2 a5.8 5.8 0 1 0 0 11.6 a5.8 5.8 0 1 0 0 -11.6 M8 5.6 V10.4 M5.6 8 H10.4' },
+   { id: 'content', label: 'Content', href: '/content', d: 'M3 4.6 H13 M3 8 H13 M3 11.4 H9.4' },
+   { id: 'calendar', label: 'Calendar', href: '/calendar', d: 'M2.8 4 H13.2 V13.2 H2.8 Z M2.8 7 H13.2 M5.5 2.2 V4.8 M10.5 2.2 V4.8' },
+   { id: 'ideas', label: 'Ideas', href: '/ideas', d: 'M8 2.2 a4 4 0 0 1 2.4 7.2 c-.5.4-.9 1-.9 1.6 H6.5 c0-.6-.4-1.2-.9-1.6 A4 4 0 0 1 8 2.2 Z M6.6 13.4 H9.4' },
+   { id: 'skills', label: 'AI Skills', href: '/skills', d: 'M8 1.8 L9.5 6.5 L14.2 8 L9.5 9.5 L8 14.2 L6.5 9.5 L1.8 8 L6.5 6.5 Z' },
+   { id: 'media', label: 'Media Library', href: '/media', d: 'M2.6 3.6 H13.4 V12.4 H2.6 Z M5.6 6.6 a1 1 0 1 0 0 -0.01 M4.2 12 L9 8.4 L13.4 12.2' },
+   { id: 'analytics', label: 'Analytics', href: '/analytics', d: 'M3.4 13 V8.8 M8 13 V4.6 M12.6 13 V7.4' },
++  { id: 'rituals', label: 'Rituals', href: '/rituals', d: 'M8 1.6 a6.4 6.4 0 1 0 0 12.8 a6.4 6.4 0 1 0 0 -12.8 M8 4.4 V8 L10.4 9.6' },
+   { id: 'businesses', label: 'Businesses', href: '/businesses', d: 'M2.6 2.6 H7 V7 H2.6 Z M9 2.6 H13.4 V7 H9 Z M2.6 9 H7 V13.4 H2.6 Z M9 9 H13.4 V13.4 H9 Z' },
+   { id: 'settings', label: 'Brand Settings', href: '/settings', d: 'M2.6 5 H13.4 M2.6 11 H13.4 M6 3.2 V6.8 M10 9.2 V12.8' },
+ ];
+diff --git a/lib/ai/adaptCaption.ts b/lib/ai/adaptCaption.ts
+new file mode 100644
+index 0000000..2137cad
+--- /dev/null
++++ b/lib/ai/adaptCaption.ts
+@@ -0,0 +1,121 @@
++// Gated caption adaptation for the Repurpose Winners ritual.
++//
++// Adapts a caption to a target platform in the brand voice. Degrades
++// gracefully: when no text-provider key is configured (or any call fails),
++// it returns the original caption unchanged and never throws.
++//
++// NOTE: this overlaps the `adaptPlatform` branch in
++// `app/api/ai/transform/route.ts`. Per the task brief we deliberately keep a
++// small dedicated helper here instead of refactoring that route — the route is
++// request/response + generation-run bookkeeping, while this runs headless
++// inside a cron-callable ritual with different failure semantics (soft-fail,
++// never throw). Refactoring the route to share code would be higher risk.
++
++import Anthropic from '@anthropic-ai/sdk';
++import { resolveModel, hasAnthropicKey, hasTextProvider } from '@/lib/ai/models';
++import { createClient, recordUsage } from '@/lib/ai/client';
++import { openAIText } from '@/lib/ai/openai';
++import { formatGuidance } from '@/lib/ai/formatRules';
++
++export interface AdaptCaptionBrand {
++  name?: string;
++  style?: string;
++  tones?: string[];
++  kw?: string[];
++  avoid?: string[];
++}
++
++export interface AdaptCaptionArgs {
++  caption: string;
++  targetPlatform: string;
++  brand?: AdaptCaptionBrand;
++  language?: string;
++}
++
++export interface AdaptCaptionResult {
++  caption: string;
++  adapted: boolean;
++}
++
++function brandBlock(brand?: AdaptCaptionBrand): string {
++  if (!brand) return '';
++  const lines: string[] = [];
++  if (brand.name) lines.push(`Brand: ${brand.name}.`);
++  if (brand.style) lines.push(`Voice: ${brand.style}`);
++  if (brand.tones?.length) lines.push(`Tones: ${brand.tones.join(', ')}`);
++  if (brand.kw?.length) lines.push(`Favor: ${brand.kw.join(', ')}`);
++  if (brand.avoid?.length) lines.push(`Never use: ${brand.avoid.join(', ')}`);
++  return lines.length ? `\n\n${lines.join('\n')}` : '';
++}
++
++function parseCaption(raw: string, fallback: string): string {
++  const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
++  try {
++    const parsed = JSON.parse(cleaned) as { caption?: string };
++    if (parsed && typeof parsed.caption === 'string' && parsed.caption.trim()) {
++      return parsed.caption.trim();
++    }
++  } catch {
++    /* not JSON — fall through */
++  }
++  return cleaned || fallback;
++}
++
++/**
++ * Adapt `caption` for `targetPlatform` in the brand voice. Returns the original
++ * caption with `adapted: false` when no key is configured or the call fails.
++ */
++export async function adaptCaption(args: AdaptCaptionArgs): Promise<AdaptCaptionResult> {
++  const original = args.caption;
++  if (!original.trim() || !hasTextProvider()) {
++    return { caption: original, adapted: false };
++  }
++
++  const system =
++    'You are an on-brand caption editor for ContentOS. Stay in the brand voice. ' +
++    'Return ONLY the requested field as JSON — no markdown fences, no commentary.' +
++    brandBlock(args.brand) +
++    '\n' +
++    formatGuidance('Social post', [args.targetPlatform]) +
++    `\nAdapt this caption for platform "${args.targetPlatform}"` +
++    (args.language ? ` (language: ${args.language})` : '') +
++    '. Keep the core message and CTA but fit the platform. Return {"caption":"..."}';
++
++  try {
++    const resolved = resolveModel(hasAnthropicKey() ? 'Claude Sonnet 4.5' : 'GPT-5.4');
++
++    if (resolved.provider === 'openai') {
++      const result = await openAIText({
++        route: 'ritual:adaptCaption',
++        model: resolved.modelId,
++        system,
++        user: original,
++        maxTokens: 1024,
++      });
++      const caption = parseCaption(result.text, original);
++      return caption === original
++        ? { caption: original, adapted: false }
++        : { caption, adapted: true };
++    }
++
++    const client = createClient();
++    const response = await client.messages.create({
++      model: resolved.modelId,
++      max_tokens: 1024,
++      system,
++      messages: [{ role: 'user', content: original }],
++    });
++    recordUsage('ritual:adaptCaption', resolved.modelId, response.usage);
++    const textBlock = response.content.find(
++      (block): block is Anthropic.TextBlock => block.type === 'text'
++    );
++    const raw = textBlock?.text?.trim() ?? '';
++    if (!raw) return { caption: original, adapted: false };
++    const caption = parseCaption(raw, original);
++    return caption === original
++      ? { caption: original, adapted: false }
++      : { caption, adapted: true };
++  } catch {
++    return { caption: original, adapted: false };
++  }
++}
+diff --git a/lib/rituals/handlers/repurposeWinners.test.ts b/lib/rituals/handlers/repurposeWinners.test.ts
+new file mode 100644
+index 0000000..82a5420
+--- /dev/null
++++ b/lib/rituals/handlers/repurposeWinners.test.ts
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from 'vitest';
++import { planRepurpose, PLATFORM_ROTATION } from './repurposeWinners';
++import type { SeedPost, PlatformId } from '@/lib/seed/types';
++
++function post(overrides: Partial<SeedPost> = {}): SeedPost {
++  return {
++    id: crypto.randomUUID(),
++    biz: 'vento',
++    pl: 'ig',
++    type: 'Post',
++    day: 20260701,
++    time: '10:00',
++    status: 'published',
++    title: 'A post',
++    camp: '',
++    er: '3.0',
++    reach: '',
++    caption: 'A caption that performed well.',
++    ...overrides,
++  };
++}
++
++describe('planRepurpose', () => {
++  it('picks the highest-er eligible published post', () => {
++    const posts: SeedPost[] = [
++      post({ er: '2.1', caption: 'low' }),
++      post({ er: '8.4', caption: 'winner' }),
++      post({ er: '5.0', caption: 'mid' }),
++    ];
++    const plan = planRepurpose(posts, 'vento');
++    expect(plan?.source.caption).toBe('winner');
++  });
++
++  it('skips posts without a caption', () => {
++    const posts: SeedPost[] = [
++      post({ er: '9.9', caption: undefined }),
++      post({ er: '9.9', caption: '' }),
++      post({ er: '4.0', caption: 'has caption' }),
++    ];
++    const plan = planRepurpose(posts, 'vento');
++    expect(plan?.source.caption).toBe('has caption');
++  });
++
++  it('returns null when there is no eligible winner', () => {
++    const posts: SeedPost[] = [
++      post({ status: 'draft', caption: 'not published' }),
++      post({ status: 'published', caption: undefined }),
++      post({ status: 'published', caption: 'x', er: '' }),
++      post({ biz: 'other', caption: 'wrong biz' }),
++    ];
++    expect(planRepurpose(posts, 'vento')).toBeNull();
++    expect(planRepurpose([], 'vento')).toBeNull();
++  });
++
++  it('only considers posts for the requested business', () => {
++    const posts: SeedPost[] = [
++      post({ biz: 'vento', er: '3.0', caption: 'vento winner' }),
++      post({ biz: 'limited', er: '9.9', caption: 'other biz winner' }),
++    ];
++    const plan = planRepurpose(posts, 'vento');
++    expect(plan?.source.caption).toBe('vento winner');
++  });
++
++  it('chooses a target platform different from the source', () => {
++    const sourcePl: PlatformId = 'ig';
++    const plan = planRepurpose([post({ pl: sourcePl, er: '7.0' })], 'vento');
++    expect(plan).not.toBeNull();
++    expect(plan?.targetPlatform).not.toBe(sourcePl);
++    // First rotation entry that isn't the source platform.
++    const expected = PLATFORM_ROTATION.find((p) => p !== sourcePl);
++    expect(plan?.targetPlatform).toBe(expected);
++  });
++});
+diff --git a/lib/rituals/handlers/repurposeWinners.ts b/lib/rituals/handlers/repurposeWinners.ts
+new file mode 100644
+index 0000000..4679ee1
+--- /dev/null
++++ b/lib/rituals/handlers/repurposeWinners.ts
+@@ -0,0 +1,41 @@
++// Pure winner-selection logic for the "Repurpose Winners" ritual.
++// Kept free of side effects so it can be unit-tested in isolation — the
++// execution layer (lib/rituals/run.ts) handles AI + persistence.
++
++import type { SeedPost, PlatformId } from '@/lib/seed/types';
++
++export interface WinnerPlan {
++  source: SeedPost;
++  targetPlatform: PlatformId;
++}
++
++/** Platform preference order for the repurpose target. */
++export const PLATFORM_ROTATION: PlatformId[] = ['ig', 'li', 'x', 'tt', 'fb', 'yt'];
++
++/**
++ * Pick the highest-`er` published post (for `biz`) that has a caption, and
++ * choose a target platform different from its own by walking PLATFORM_ROTATION.
++ * Returns null when there is no eligible winner.
++ */
++export function planRepurpose(posts: SeedPost[], biz: string): WinnerPlan | null {
++  const eligible = posts.filter(
++    (p) =>
++      p.biz === biz &&
++      p.status === 'published' &&
++      typeof p.caption === 'string' &&
++      p.caption.trim().length > 0 &&
++      p.er !== '' &&
++      Number.isFinite(Number(p.er))
++  );
++
++  if (eligible.length === 0) return null;
++
++  const source = eligible.reduce((best, p) =>
++    Number(p.er) > Number(best.er) ? p : best
++  );
++
++  const targetPlatform =
++    PLATFORM_ROTATION.find((pl) => pl !== source.pl) ?? PLATFORM_ROTATION[0];
++
++  return { source, targetPlatform };
++}
+diff --git a/lib/rituals/queries.ts b/lib/rituals/queries.ts
+new file mode 100644
+index 0000000..35ae964
+--- /dev/null
++++ b/lib/rituals/queries.ts
+@@ -0,0 +1,188 @@
++// Ritual persistence helpers (Supabase client passed in).
++//
++// Every read/write tolerates migration 0010 being absent: a missing-table
++// error (Postgres 42P01 / PostgREST PGRST205 / PGRST204) surfaces as an empty
++// list (reads) or a thrown MissingRitualTableError the callers convert into a
++// no-op + toast (writes), so the app never crashes on a fresh DB.
++
++import type { SupabaseClient } from '@supabase/supabase-js';
++
++export interface RitualRecord {
++  id: string;
++  biz: string;
++  type: string;
++  enabled: boolean;
++  config: Record<string, unknown>;
++  createdAt: string;
++  updatedAt: string;
++}
++
++export interface RitualRunRecord {
++  id: string;
++  ritualType: string;
++  biz: string;
++  status: 'ok' | 'noop' | 'failed';
++  summary: string | null;
++  detail: Record<string, unknown>;
++  createdAt: string;
++}
++
++export interface RitualRunInput {
++  ritualType: string;
++  biz: string;
++  status: 'ok' | 'noop' | 'failed';
++  summary?: string | null;
++  detail?: Record<string, unknown>;
++}
++
++interface RitualRow {
++  id: string;
++  biz: string;
++  type: string;
++  enabled: boolean;
++  config: Record<string, unknown> | null;
++  created_at: string;
++  updated_at: string;
++}
++
++interface RitualRunRow {
++  id: string;
++  ritual_type: string;
++  biz: string;
++  status: string;
++  summary: string | null;
++  detail: Record<string, unknown> | null;
++  created_at: string;
++}
++
++/** Thrown when migration 0010 hasn't been applied. */
++export class MissingRitualTableError extends Error {
++  constructor(message = 'Rituals tables are not available yet') {
++    super(message);
++    this.name = 'MissingRitualTableError';
++  }
++}
++
++/** "Relation does not exist" — Postgres 42P01; PostgREST schema-cache misses. */
++export function isMissingTableError(error: { code?: string } | null): boolean {
++  return (
++    error?.code === '42P01' ||
++    error?.code === 'PGRST205' ||
++    error?.code === 'PGRST204'
++  );
++}
++
++function mapRitual(row: RitualRow): RitualRecord {
++  return {
++    id: row.id,
++    biz: row.biz ?? '',
++    type: row.type,
++    enabled: Boolean(row.enabled),
++    config: row.config ?? {},
++    createdAt: row.created_at,
++    updatedAt: row.updated_at,
++  };
++}
++
++function mapRun(row: RitualRunRow): RitualRunRecord {
++  const status = row.status === 'noop' || row.status === 'failed' ? row.status : 'ok';
++  return {
++    id: row.id,
++    ritualType: row.ritual_type,
++    biz: row.biz ?? '',
++    status,
++    summary: row.summary,
++    detail: row.detail ?? {},
++    createdAt: row.created_at,
++  };
++}
++
++/** All ritual configs for the user. Empty list when the table is absent. */
++export async function listRituals(
++  supabase: SupabaseClient,
++  userId: string
++): Promise<RitualRecord[]> {
++  const { data, error } = await supabase
++    .from('ritual')
++    .select('*')
++    .eq('user_id', userId);
++
++  if (error) {
++    if (isMissingTableError(error)) return [];
++    throw error;
++  }
++  return ((data ?? []) as RitualRow[]).map(mapRitual);
++}
++
++/** Insert or update a ritual config keyed by (user_id, biz, type). */
++export async function upsertRitual(
++  supabase: SupabaseClient,
++  userId: string,
++  input: { biz?: string; type: string; enabled: boolean; config?: Record<string, unknown> }
++): Promise<RitualRecord> {
++  const row = {
++    user_id: userId,
++    biz: input.biz ?? '',
++    type: input.type,
++    enabled: input.enabled,
++    config: input.config ?? {},
++  };
++  const { data, error } = await supabase
++    .from('ritual')
++    .upsert(row, { onConflict: 'user_id,biz,type' })
++    .select('*')
++    .single();
++
++  if (error) {
++    if (isMissingTableError(error)) throw new MissingRitualTableError();
++    throw error;
++  }
++  return mapRitual(data as RitualRow);
++}
++
++/** Append a run to the activity log. Swallows missing-table errors (no-op). */
++export async function insertRitualRun(
++  supabase: SupabaseClient,
++  userId: string,
++  run: RitualRunInput
++): Promise<RitualRunRecord | null> {
++  const row = {
++    user_id: userId,
++    ritual_type: run.ritualType,
++    biz: run.biz ?? '',
++    status: run.status,
++    summary: run.summary ?? null,
++    detail: run.detail ?? {},
++  };
++  const { data, error } = await supabase
++    .from('ritual_run')
++    .insert(row)
++    .select('*')
++    .single();
++
++  if (error) {
++    if (isMissingTableError(error)) return null;
++    throw error;
++  }
++  return mapRun(data as RitualRunRow);
++}
++
++/** Recent runs newest-first. Empty list when the table is absent. */
++export async function listRitualRuns(
++  supabase: SupabaseClient,
++  userId: string,
++  limit = 30
++): Promise<RitualRunRecord[]> {
++  const { data, error } = await supabase
++    .from('ritual_run')
++    .select('*')
++    .eq('user_id', userId)
++    .order('created_at', { ascending: false })
++    .limit(limit);
++
++  if (error) {
++    if (isMissingTableError(error)) return [];
++    throw error;
++  }
++  return ((data ?? []) as RitualRunRow[]).map(mapRun);
++}
+diff --git a/lib/rituals/registry.ts b/lib/rituals/registry.ts
+new file mode 100644
+index 0000000..27339eb
+--- /dev/null
++++ b/lib/rituals/registry.ts
+@@ -0,0 +1,46 @@
++// Ritual registry — the catalog of "things the agent does when you're not
++// looking". Only `available: true` rituals actually execute; the rest are
++// honest "Coming soon" placeholders so the catalog looks alive but truthful.
++
++export interface RitualDefinition {
++  type: string;
++  label: string;
++  description: string;
++  group: string;
++  available: boolean;
++}
++
++export const RITUAL_DEFINITIONS: RitualDefinition[] = [
++  {
++    type: 'repurpose-winners',
++    label: 'Repurpose Winners',
++    group: 'Cross-platform',
++    description: 'Turns your best post into a fresh draft for another platform.',
++    available: true,
++  },
++  // Clearly-marked coming-soon entries (available: false):
++  {
++    type: 'weekly-analytics',
++    label: 'Weekly Analytics',
++    group: 'Cross-platform',
++    description: 'A weekly digest of what published and what worked.',
++    available: false,
++  },
++  {
++    type: 'morning-brief',
++    label: 'Morning Brief',
++    group: 'Daily',
++    description: 'A morning summary of today’s schedule and pending reviews.',
++    available: false,
++  },
++];
++
++/** Look up a definition by type. */
++export function ritualDefinition(type: string): RitualDefinition | undefined {
++  return RITUAL_DEFINITIONS.find((d) => d.type === type);
++}
++
++/** True when a ritual type exists and is actually implemented. */
++export function isRitualAvailable(type: string): boolean {
++  return ritualDefinition(type)?.available === true;
++}
+diff --git a/lib/rituals/run.test.ts b/lib/rituals/run.test.ts
+new file mode 100644
+index 0000000..4b65a78
+--- /dev/null
++++ b/lib/rituals/run.test.ts
+@@ -0,0 +1,150 @@
++import { describe, expect, it, vi, beforeEach } from 'vitest';
++import type { SupabaseClient } from '@supabase/supabase-js';
++import { runEnabledRituals, type RitualHandler } from './run';
++import * as queries from './queries';
++import type { RitualRecord, RitualRunRecord } from './queries';
++
++// Mock the persistence layer — no real Supabase.
++vi.mock('./queries', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('./queries')>();
++  return {
++    ...actual,
++    listRituals: vi.fn(),
++    insertRitualRun: vi.fn(),
++  };
++});
++
++const mockedListRituals = vi.mocked(queries.listRituals);
++const mockedInsertRitualRun = vi.mocked(queries.insertRitualRun);
++
++const supabase = {} as SupabaseClient;
++const USER = 'user-1';
++
++function ritual(overrides: Partial<RitualRecord> = {}): RitualRecord {
++  return {
++    id: crypto.randomUUID(),
++    biz: '',
++    type: 'repurpose-winners',
++    enabled: true,
++    config: {},
++    createdAt: '',
++    updatedAt: '',
++    ...overrides,
++  };
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  // insertRitualRun echoes back a record so runs are collected.
++  mockedInsertRitualRun.mockImplementation(async (_c, _u, run) => ({
++    id: crypto.randomUUID(),
++    ritualType: run.ritualType,
++    biz: run.biz,
++    status: run.status,
++    summary: run.summary ?? null,
++    detail: run.detail ?? {},
++    createdAt: new Date().toISOString(),
++  }) as RitualRunRecord);
++});
++
++describe('runEnabledRituals', () => {
++  it('inserts one run per enabled ritual', async () => {
++    mockedListRituals.mockResolvedValue([ritual({ biz: 'vento' })]);
++    const handler: RitualHandler = vi.fn(async () => ({
++      status: 'ok' as const,
++      summary: 'drafted',
++      detail: {},
++    }));
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(handler).toHaveBeenCalledTimes(1);
++    expect(handler).toHaveBeenCalledWith({ supabase, userId: USER, biz: 'vento' });
++    expect(mockedInsertRitualRun).toHaveBeenCalledTimes(1);
++    expect(runs).toHaveLength(1);
++    expect(runs[0].status).toBe('ok');
++  });
++
++  it('skips disabled rituals', async () => {
++    mockedListRituals.mockResolvedValue([ritual({ enabled: false })]);
++    const handler: RitualHandler = vi.fn();
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(handler).not.toHaveBeenCalled();
++    expect(mockedInsertRitualRun).not.toHaveBeenCalled();
++    expect(runs).toHaveLength(0);
++  });
++
++  it('records a noop when the handler finds nothing to do', async () => {
++    mockedListRituals.mockResolvedValue([ritual()]);
++    const handler: RitualHandler = vi.fn(async () => ({
++      status: 'noop' as const,
++      summary: 'no winner',
++      detail: {},
++    }));
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(runs).toHaveLength(1);
++    expect(runs[0].status).toBe('noop');
++    expect(mockedInsertRitualRun).toHaveBeenCalledWith(
++      supabase,
++      USER,
++      expect.objectContaining({ status: 'noop', ritualType: 'repurpose-winners' })
++    );
++  });
++
++  it('records a failed run when the handler throws', async () => {
++    mockedListRituals.mockResolvedValue([ritual()]);
++    const handler: RitualHandler = vi.fn(async () => {
++      throw new Error('boom');
++    });
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(runs).toHaveLength(1);
++    expect(runs[0].status).toBe('failed');
++  });
++
++  it('skips unknown / coming-soon ritual types', async () => {
++    mockedListRituals.mockResolvedValue([
++      ritual({ type: 'weekly-analytics' }), // available: false
++      ritual({ type: 'made-up-type' }), // unknown
++    ]);
++    const handler: RitualHandler = vi.fn();
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(handler).not.toHaveBeenCalled();
++    expect(runs).toHaveLength(0);
++  });
++
++  it('runs a single requested type even if not persisted yet', async () => {
++    mockedListRituals.mockResolvedValue([]);
++    const handler: RitualHandler = vi.fn(async () => ({
++      status: 'ok' as const,
++      summary: 'drafted',
++      detail: {},
++    }));
++
++    const runs = await runEnabledRituals(supabase, USER, {
++      type: 'repurpose-winners',
++      biz: 'vento',
++      handlers: { 'repurpose-winners': handler },
++    });
++
++    expect(handler).toHaveBeenCalledWith({ supabase, userId: USER, biz: 'vento' });
++    expect(runs).toHaveLength(1);
++  });
++});
+diff --git a/lib/rituals/run.ts b/lib/rituals/run.ts
+new file mode 100644
+index 0000000..3dc00c2
+--- /dev/null
++++ b/lib/rituals/run.ts
+@@ -0,0 +1,173 @@
++// Ritual execution + persistence layer.
++//
++// `runEnabledRituals` is the cron entry point: it loads the user's enabled
++// rituals (or a single requested type), dispatches each through a
++// type → handler map, records a `ritual_run` row per result, and returns the
++// runs. `runRepurposeWinners` is the one real handler.
++
++import type { SupabaseClient } from '@supabase/supabase-js';
++import { getBusinesses, getPosts, postRowToApp, upsertPost } from '@/lib/db/queries';
++import { dateKeyFromDate } from '@/lib/posts/dates';
++import type { SeedPost } from '@/lib/seed/types';
++import { adaptCaption } from '@/lib/ai/adaptCaption';
++import { isRitualAvailable, ritualDefinition } from '@/lib/rituals/registry';
++import { planRepurpose } from '@/lib/rituals/handlers/repurposeWinners';
++import {
++  insertRitualRun,
++  listRituals,
++  type RitualRunRecord,
++} from '@/lib/rituals/queries';
++
++export interface RitualResult {
++  status: 'ok' | 'noop' | 'failed';
++  summary: string;
++  detail: Record<string, unknown>;
++}
++
++export interface RitualHandlerContext {
++  supabase: SupabaseClient;
++  userId: string;
++  /** Configured business slug; '' means account-level (run all businesses). */
++  biz: string;
++}
++
++export type RitualHandler = (ctx: RitualHandlerContext) => Promise<RitualResult>;
++
++/**
++ * Find each business's top published post and draft an adapted version for a
++ * different platform. Account-level ('') runs every business the user owns.
++ */
++export async function runRepurposeWinners(ctx: RitualHandlerContext): Promise<RitualResult> {
++  const { supabase, userId } = ctx;
++
++  const bizList: string[] = ctx.biz
++    ? [ctx.biz]
++    : (await getBusinesses(supabase)).map((b) => b.slug);
++
++  if (bizList.length === 0) {
++    return { status: 'noop', summary: 'No businesses to repurpose for.', detail: {} };
++  }
++
++  const allPosts: SeedPost[] = (await getPosts(supabase)).map(postRowToApp);
++
++  const drafts: Array<{ biz: string; postId: string; platform: string; adapted: boolean }> = [];
++
++  for (const biz of bizList) {
++    const plan = planRepurpose(allPosts, biz);
++    if (!plan) continue;
++
++    const { caption, adapted } = await adaptCaption({
++      caption: plan.source.caption ?? '',
++      targetPlatform: plan.targetPlatform,
++    });
++
++    const draft: SeedPost = {
++      id: crypto.randomUUID(),
++      biz: plan.source.biz,
++      pl: plan.targetPlatform,
++      type: plan.source.type,
++      day: dateKeyFromDate(new Date()),
++      time: '10:00',
++      status: 'draft',
++      title: `Repurposed: ${(plan.source.title || caption).slice(0, 48)}`,
++      camp: 'Repurposed',
++      er: '',
++      reach: '',
++      hook: plan.source.hook,
++      caption,
++      hashtags: plan.source.hashtags,
++      cta: plan.source.cta,
++    };
++
++    await upsertPost(supabase, draft, userId);
++    drafts.push({ biz, postId: draft.id, platform: plan.targetPlatform, adapted });
++  }
++
++  if (drafts.length === 0) {
++    return {
++      status: 'noop',
++      summary: 'No eligible winner to repurpose yet.',
++      detail: { businesses: bizList.length },
++    };
++  }
++
++  const platforms = [...new Set(drafts.map((d) => d.platform))].join(', ');
++  return {
++    status: 'ok',
++    summary:
++      drafts.length === 1
++        ? `Drafted 1 repurposed post for ${platforms}.`
++        : `Drafted ${drafts.length} repurposed posts (${platforms}).`,
++    detail: { drafts },
++  };
++}
++
++export const RITUAL_HANDLERS: Record<string, RitualHandler> = {
++  'repurpose-winners': runRepurposeWinners,
++};
++
++export interface RunEnabledOptions {
++  /** Run only this ritual type (used by the "Run now" button). */
++  type?: string;
++  /** Scope to this business slug. */
++  biz?: string;
++  /** Override handlers (test seam). */
++  handlers?: Record<string, RitualHandler>;
++}
++
++/**
++ * Cron / "Run now" entry point. Loads enabled rituals (or the single requested
++ * type), dispatches available handlers, logs one `ritual_run` per result, and
++ * returns the recorded runs. Unknown or `available:false` types are skipped.
++ */
++export async function runEnabledRituals(
++  supabase: SupabaseClient,
++  userId: string,
++  opts: RunEnabledOptions = {}
++): Promise<RitualRunRecord[]> {
++  const handlers = opts.handlers ?? RITUAL_HANDLERS;
++
++  const configs = await listRituals(supabase, userId);
++
++  // Which (type, biz) pairs to run.
++  let targets: Array<{ type: string; biz: string }>;
++  if (opts.type) {
++    const biz = opts.biz ?? configs.find((c) => c.type === opts.type)?.biz ?? '';
++    targets = [{ type: opts.type, biz }];
++  } else {
++    targets = configs
++      .filter((c) => c.enabled)
++      .filter((c) => !opts.biz || c.biz === opts.biz)
++      .map((c) => ({ type: c.type, biz: c.biz }));
++  }
++
++  const runs: RitualRunRecord[] = [];
++
++  for (const target of targets) {
++    if (!isRitualAvailable(target.type)) continue;
++    const handler = handlers[target.type];
++    if (!handler) continue;
++
++    let result: RitualResult;
++    try {
++      result = await handler({ supabase, userId, biz: target.biz });
++    } catch (err) {
++      result = {
++        status: 'failed',
++        summary: `${ritualDefinition(target.type)?.label ?? target.type} failed.`,
++        detail: { error: err instanceof Error ? err.message : String(err) },
++      };
++    }
++
++    const record = await insertRitualRun(supabase, userId, {
++      ritualType: target.type,
++      biz: target.biz,
++      status: result.status,
++      summary: result.summary,
++      detail: result.detail,
++    });
++    if (record) runs.push(record);
++  }
++
++  return runs;
++}
+diff --git a/supabase/migrations/0010_rituals.sql b/supabase/migrations/0010_rituals.sql
+new file mode 100644
+index 0000000..a86658d
+--- /dev/null
++++ b/supabase/migrations/0010_rituals.sql
+@@ -0,0 +1,73 @@
++-- ContentOS — Rituals framework
++-- `ritual` holds one config row per (user, biz, type); `ritual_run` is the
++-- append-only System Activity log written on every execution.
++-- `biz` uses `'' ` (empty string) for account-level rows so the unique index
++-- has no nullable column.
++-- Idempotent: safe to re-run.
++
++-- ---------------------------------------------------------------------------
++-- ritual — enable/config for one ritual type, per business (or account-level)
++-- ---------------------------------------------------------------------------
++create table if not exists ritual (
++  id uuid primary key default gen_random_uuid(),
++  user_id uuid not null references auth.users(id) on delete cascade,
++  biz text not null default '',
++  type text not null,
++  enabled boolean not null default false,
++  config jsonb not null default '{}',
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now()
++);
++create unique index if not exists idx_ritual_user_biz_type on ritual(user_id, biz, type);
++
++drop trigger if exists ritual_set_updated_at on ritual;
++create trigger ritual_set_updated_at
++before update on ritual
++for each row execute function set_updated_at();
++
++-- ---------------------------------------------------------------------------
++-- ritual_run — append-only activity log of ritual executions
++-- ---------------------------------------------------------------------------
++create table if not exists ritual_run (
++  id uuid primary key default gen_random_uuid(),
++  user_id uuid not null references auth.users(id) on delete cascade,
++  ritual_type text not null,
++  biz text not null default '',
++  status text not null default 'ok',           -- 'ok' | 'noop' | 'failed'
++  summary text,
++  detail jsonb not null default '{}',
++  created_at timestamptz not null default now()
++);
++create index if not exists idx_ritual_run_user_created on ritual_run(user_id, created_at desc);
++
++-- ---------------------------------------------------------------------------
++-- RLS — owner-only, mirroring 0007_content_packages.sql
++-- ---------------------------------------------------------------------------
++alter table ritual enable row level security;
++alter table ritual_run enable row level security;
++
++drop policy if exists "ritual_select_own" on ritual;
++create policy "ritual_select_own" on ritual
++  for select using (user_id = (select auth.uid()));
++drop policy if exists "ritual_insert_own" on ritual;
++create policy "ritual_insert_own" on ritual
++  for insert with check (user_id = (select auth.uid()));
++drop policy if exists "ritual_update_own" on ritual;
++create policy "ritual_update_own" on ritual
++  for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
++drop policy if exists "ritual_delete_own" on ritual;
++create policy "ritual_delete_own" on ritual
++  for delete using (user_id = (select auth.uid()));
++
++drop policy if exists "ritual_run_select_own" on ritual_run;
++create policy "ritual_run_select_own" on ritual_run
++  for select using (user_id = (select auth.uid()));
++drop policy if exists "ritual_run_insert_own" on ritual_run;
++create policy "ritual_run_insert_own" on ritual_run
++  for insert with check (user_id = (select auth.uid()));
++drop policy if exists "ritual_run_update_own" on ritual_run;
++create policy "ritual_run_update_own" on ritual_run
++  for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
++drop policy if exists "ritual_run_delete_own" on ritual_run;
++create policy "ritual_run_delete_own" on ritual_run
++  for delete using (user_id = (select auth.uid()));

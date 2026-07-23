@@ -1,0 +1,444 @@
+=== COMMITS ===
+8d54885 Add X image posting via media.write scope
+
+=== STAT ===
+ docs/oauth-setup.md    |   6 ++-
+ lib/oauth/providers.ts |   2 +-
+ lib/publish/execute.ts |  10 +++-
+ lib/publish/x.test.ts  | 140 ++++++++++++++++++++++++++++++++++++++++++++++++-
+ lib/publish/x.ts       | 110 ++++++++++++++++++++++++++++++++++++--
+ 5 files changed, 260 insertions(+), 8 deletions(-)
+
+=== DIFF ===
+diff --git a/docs/oauth-setup.md b/docs/oauth-setup.md
+index 5ff4890..9e1fc82 100644
+--- a/docs/oauth-setup.md
++++ b/docs/oauth-setup.md
+@@ -30,17 +30,21 @@ migration is required — new writes are encrypted once the key is set.
+ Register these callback URLs with each provider (they must match
+ `OAUTH_REDIRECT_BASE`):
+ 
+ - X: `${OAUTH_REDIRECT_BASE}/api/oauth/x/callback`
+ - LinkedIn: `${OAUTH_REDIRECT_BASE}/api/oauth/linkedin/callback`
+ 
+ ## Scopes
+ 
+-- **X:** `tweet.write tweet.read users.read offline.access` (PKCE, `plain` method).
++- **X:** `tweet.write tweet.read users.read offline.access media.write` (PKCE, `plain` method).
++  `media.write` is required to upload images for X posts. **Users who connected X before
++  this scope was added must disconnect and reconnect X** (Business Settings → Connections)
++  to obtain a token that can upload media — existing tokens without `media.write` will keep
++  posting text-only (image upload fails gracefully and the tweet still goes out).
+ - **LinkedIn:** `w_member_social openid profile` (member URN resolved via
+   `/v2/userinfo`).
+ 
+ ## Flow
+ 
+ 1. UI links to `/api/oauth/<provider>/start?businessId=<id>`.
+ 2. `start` sets short-lived httpOnly/secure cookies (`oauth_state_*`,
+    `oauth_biz_*`) and redirects to the provider authorize URL.
+diff --git a/lib/oauth/providers.ts b/lib/oauth/providers.ts
+index cc190bd..2e68a96 100644
+--- a/lib/oauth/providers.ts
++++ b/lib/oauth/providers.ts
+@@ -24,17 +24,17 @@ interface ProviderSpec {
+   /** X requires PKCE. */
+   pkce: boolean;
+ }
+ 
+ const PROVIDERS: Record<OAuthProvider, ProviderSpec> = {
+   x: {
+     authorizeUrl: 'https://twitter.com/i/oauth2/authorize',
+     tokenUrl: 'https://api.twitter.com/2/oauth2/token',
+-    scopes: ['tweet.write', 'tweet.read', 'users.read', 'offline.access'],
++    scopes: ['tweet.write', 'tweet.read', 'users.read', 'offline.access', 'media.write'],
+     clientIdEnv: 'X_CLIENT_ID',
+     clientSecretEnv: 'X_CLIENT_SECRET',
+     pkce: true,
+   },
+   linkedin: {
+     authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
+     tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
+     scopes: ['w_member_social', 'openid', 'profile'],
+diff --git a/lib/publish/execute.ts b/lib/publish/execute.ts
+index c579a4e..4ef0d73 100644
+--- a/lib/publish/execute.ts
++++ b/lib/publish/execute.ts
+@@ -133,24 +133,32 @@ export async function publishToPlatform(
+ 
+   // X (Twitter) API v2 — posts as the authenticated user (OAuth 2.0 tweet.write)
+   if (platform === 'x') {
+     const fullCaption = [caption, (hashtags || []).join(' ')].filter(Boolean).join('\n\n');
+ 
+     const result = await publishXPost({
+       accessToken: decryptToken(account.access_token_enc),
+       text: fullCaption,
++      imageUrl,
+     });
+ 
++    // Media upload is best-effort: a dropped image is a non-fatal note on an
++    // otherwise-published job, not a failure (the tweet already went out).
++    const jobError =
++      result.ok && result.mediaAttached === false && result.mediaError
++        ? `note: image not attached — ${result.mediaError}`
++        : (result.error ?? null);
++
+     await svc
+       .from('publish_job')
+       .update({
+         status: result.ok ? 'published' : 'failed',
+         provider_ref: result.providerRef ?? null,
+-        error: result.error ?? null,
++        error: jobError,
+         completed_at: new Date().toISOString(),
+       })
+       .eq('id', job?.id);
+ 
+     if (result.ok) {
+       return { platform, status: 'published', id: job?.id, providerRef: result.providerRef };
+     }
+     return { platform, status: 'failed', id: job?.id, error: result.error };
+diff --git a/lib/publish/x.test.ts b/lib/publish/x.test.ts
+index 9c18070..610386f 100644
+--- a/lib/publish/x.test.ts
++++ b/lib/publish/x.test.ts
+@@ -1,10 +1,10 @@
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+-import { fitTweet, publishXPost, X_TWEET_LIMIT } from '@/lib/publish/x';
++import { fitTweet, publishXPost, uploadXMedia, X_TWEET_LIMIT } from '@/lib/publish/x';
+ 
+ describe('fitTweet', () => {
+   it('leaves short text unchanged', () => {
+     expect(fitTweet('hello world')).toBe('hello world');
+   });
+ 
+   it('trims to the limit with an ellipsis', () => {
+     const long = 'a'.repeat(400);
+@@ -59,8 +59,146 @@ describe('publishXPost', () => {
+         throw new Error('network down');
+       })
+     );
+     const res = await publishXPost({ accessToken: 'tok', text: 'hi' });
+     expect(res.ok).toBe(false);
+     expect(res.error).toContain('network down');
+   });
+ });
++
++describe('uploadXMedia', () => {
++  afterEach(() => vi.unstubAllGlobals());
++
++  it('returns a mediaId on a successful upload', async () => {
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (url: string) => {
++        if (url === 'https://example.com/img.png') {
++          return new Response(new Uint8Array([1, 2, 3]), {
++            status: 200,
++            headers: { 'content-type': 'image/png' },
++          });
++        }
++        if (url === 'https://api.x.com/2/media/upload') {
++          return new Response(JSON.stringify({ data: { id: '123' } }), { status: 200 });
++        }
++        throw new Error(`unexpected fetch: ${url}`);
++      })
++    );
++    const res = await uploadXMedia('tok', 'https://example.com/img.png');
++    expect(res.mediaId).toBe('123');
++    expect(res.error).toBeUndefined();
++  });
++
++  it('returns an error on a non-2xx media upload response', async () => {
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (url: string) => {
++        if (url === 'https://example.com/img.png') {
++          return new Response(new Uint8Array([1, 2, 3]), {
++            status: 200,
++            headers: { 'content-type': 'image/png' },
++          });
++        }
++        if (url === 'https://api.x.com/2/media/upload') {
++          return new Response('tier limit exceeded', { status: 403 });
++        }
++        throw new Error(`unexpected fetch: ${url}`);
++      })
++    );
++    const res = await uploadXMedia('tok', 'https://example.com/img.png');
++    expect(res.mediaId).toBeUndefined();
++    expect(res.error).toContain('403');
++  });
++
++  it('returns an error when the image fetch fails', async () => {
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async () => new Response('not found', { status: 404 }))
++    );
++    const res = await uploadXMedia('tok', 'https://example.com/missing.png');
++    expect(res.mediaId).toBeUndefined();
++    expect(res.error).toBeTruthy();
++  });
++
++  it('never throws on network failure', async () => {
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async () => {
++        throw new Error('network down');
++      })
++    );
++    const res = await uploadXMedia('tok', 'https://example.com/img.png');
++    expect(res.mediaId).toBeUndefined();
++    expect(res.error).toContain('network down');
++  });
++});
++
++describe('publishXPost with imageUrl', () => {
++  afterEach(() => vi.unstubAllGlobals());
++
++  it('attaches media_ids to the tweet on successful media upload', async () => {
++    let tweetBody: unknown;
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (url: string, init?: RequestInit) => {
++        if (url === 'https://example.com/img.png') {
++          return new Response(new Uint8Array([1, 2, 3]), {
++            status: 200,
++            headers: { 'content-type': 'image/png' },
++          });
++        }
++        if (url === 'https://api.x.com/2/media/upload') {
++          return new Response(JSON.stringify({ data: { id: '123' } }), { status: 200 });
++        }
++        if (url === 'https://api.twitter.com/2/tweets') {
++          tweetBody = JSON.parse(init?.body as string);
++          return new Response(JSON.stringify({ data: { id: 'tweet1' } }), { status: 201 });
++        }
++        throw new Error(`unexpected fetch: ${url}`);
++      })
++    );
++    const res = await publishXPost({
++      accessToken: 'tok',
++      text: 'check this out',
++      imageUrl: 'https://example.com/img.png',
++    });
++    expect(res.ok).toBe(true);
++    expect(res.mediaAttached).toBe(true);
++    expect(res.mediaError).toBeUndefined();
++    expect(tweetBody).toMatchObject({ media: { media_ids: ['123'] } });
++  });
++
++  it('degrades gracefully to text-only when media upload fails', async () => {
++    let tweetBody: unknown;
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (url: string, init?: RequestInit) => {
++        if (url === 'https://example.com/img.png') {
++          return new Response(new Uint8Array([1, 2, 3]), {
++            status: 200,
++            headers: { 'content-type': 'image/png' },
++          });
++        }
++        if (url === 'https://api.x.com/2/media/upload') {
++          return new Response('missing scope', { status: 403 });
++        }
++        if (url === 'https://api.twitter.com/2/tweets') {
++          tweetBody = JSON.parse(init?.body as string);
++          return new Response(JSON.stringify({ data: { id: 'tweet2' } }), { status: 201 });
++        }
++        throw new Error(`unexpected fetch: ${url}`);
++      })
++    );
++    const res = await publishXPost({
++      accessToken: 'tok',
++      text: 'check this out',
++      imageUrl: 'https://example.com/img.png',
++    });
++    expect(res.ok).toBe(true);
++    expect(res.providerRef).toBe('tweet2');
++    expect(res.mediaAttached).toBe(false);
++    expect(res.mediaError).toBeTruthy();
++    expect(tweetBody).toMatchObject({ text: 'check this out' });
++    expect((tweetBody as { media?: unknown }).media).toBeUndefined();
++  });
++});
+diff --git a/lib/publish/x.ts b/lib/publish/x.ts
+index 957a2c5..490b411 100644
+--- a/lib/publish/x.ts
++++ b/lib/publish/x.ts
+@@ -1,70 +1,172 @@
+ /**
+  * X (Twitter) API v2 publishing adapter.
+  * Posts as the authenticated user via OAuth 2.0 user-context access token
+  * (scope `tweet.write`). Unlike LinkedIn, /2/tweets posts as the token's owner,
+  * so no author id/URN is needed.
+  *
+- * Note: image upload (v1.1 media/upload) is not wired yet — text-only posts.
++ * Image posting uploads the post image to X's media endpoint (scope
++ * `media.write`) and attaches the resulting media id to the tweet. Media
++ * upload is defensive and never throws: on any failure the tweet still posts
++ * as text-only (see `publishXPost`).
+  */
+ 
+ /** X standard tweet text limit. */
+ export const X_TWEET_LIMIT = 280;
+ 
+ export interface XPublishInput {
+   accessToken: string;
+   text: string;
++  /** Optional image to attach. Upload failures degrade gracefully to text-only. */
++  imageUrl?: string;
+ }
+ 
+ export interface XPublishResult {
+   ok: boolean;
+   /** Published tweet id. */
+   providerRef?: string;
+   error?: string;
++  /** Whether the image was successfully attached to the tweet (only meaningful when `imageUrl` was supplied). */
++  mediaAttached?: boolean;
++  /** Non-fatal note describing why media upload failed, when `mediaAttached` is false. */
++  mediaError?: string;
++}
++
++export interface XMediaResult {
++  mediaId?: string;
++  error?: string;
+ }
+ 
+ /** Trim to the tweet limit on a word boundary where possible, adding an ellipsis. */
+ export function fitTweet(text: string, limit: number = X_TWEET_LIMIT): string {
+   const t = text.trim();
+   if (t.length <= limit) return t;
+   const slice = t.slice(0, limit - 1);
+   const lastSpace = slice.lastIndexOf(' ');
+   const base = lastSpace > limit * 0.6 ? slice.slice(0, lastSpace) : slice;
+   return `${base.trimEnd()}…`;
+ }
+ 
++/**
++ * Fetch the image at `imageUrl` and upload it to X's media endpoint, returning
++ * a media id. Defensive: the media endpoint's response shape has varied across
++ * X API revisions, so several shapes are tried. Never throws — all failure
++ * paths resolve to `{ error }`.
++ */
++export async function uploadXMedia(accessToken: string, imageUrl: string): Promise<XMediaResult> {
++  let bytes: ArrayBuffer;
++  let contentType: string;
++
++  try {
++    const imgRes = await fetch(imageUrl);
++    if (!imgRes.ok) {
++      return { error: `Image fetch ${imgRes.status}` };
++    }
++    bytes = await imgRes.arrayBuffer();
++    if (!bytes || bytes.byteLength === 0) {
++      return { error: 'Image fetch returned an empty body' };
++    }
++    contentType = imgRes.headers.get('content-type') || 'application/octet-stream';
++  } catch (err) {
++    return { error: err instanceof Error ? err.message : 'Image fetch failed' };
++  }
++
++  try {
++    const form = new FormData();
++    form.append('media', new Blob([bytes], { type: contentType }));
++    form.append('media_category', 'tweet_image');
++
++    const res = await fetch('https://api.x.com/2/media/upload', {
++      method: 'POST',
++      headers: {
++        Authorization: `Bearer ${accessToken}`,
++        // Do not set Content-Type — fetch derives the multipart boundary from FormData.
++      },
++      body: form,
++    });
++
++    if (!res.ok) {
++      const errText = await res.text().catch(() => '');
++      return { error: `X media ${res.status}: ${errText.slice(0, 200)}` };
++    }
++
++    const json = (await res.json().catch(() => null)) as
++      | {
++          data?: { id?: string };
++          id?: string;
++          media_id_string?: string;
++          media_id?: string | number;
++        }
++      | null;
++
++    const mediaId =
++      json?.data?.id ?? json?.id ?? json?.media_id_string ?? (json?.media_id !== undefined ? String(json.media_id) : undefined);
++
++    if (!mediaId) {
++      return { error: 'no_media_id' };
++    }
++    return { mediaId };
++  } catch (err) {
++    return { error: err instanceof Error ? err.message : 'X media upload failed' };
++  }
++}
++
+ export async function publishXPost(input: XPublishInput): Promise<XPublishResult> {
+   const text = fitTweet(input.text);
+-  if (!text) {
++  if (!text && !input.imageUrl) {
+     return { ok: false, error: 'Tweet text is empty' };
+   }
+   if (!input.accessToken) {
+     return { ok: false, error: 'X account missing access token' };
+   }
+ 
++  let mediaId: string | undefined;
++  let mediaAttached: boolean | undefined;
++  let mediaError: string | undefined;
++
++  if (input.imageUrl) {
++    const media = await uploadXMedia(input.accessToken, input.imageUrl);
++    if (media.mediaId) {
++      mediaId = media.mediaId;
++      mediaAttached = true;
++    } else {
++      mediaAttached = false;
++      mediaError = media.error || 'Media upload failed';
++    }
++  }
++
+   try {
++    const body: { text: string; media?: { media_ids: string[] } } = { text };
++    if (mediaId) {
++      body.media = { media_ids: [mediaId] };
++    }
++
+     const res = await fetch('https://api.twitter.com/2/tweets', {
+       method: 'POST',
+       headers: {
+         Authorization: `Bearer ${input.accessToken}`,
+         'Content-Type': 'application/json',
+       },
+-      body: JSON.stringify({ text }),
++      body: JSON.stringify(body),
+     });
+ 
+     if (!res.ok) {
+       const errText = await res.text().catch(() => '');
+       return {
+         ok: false,
+         error: `X API ${res.status}: ${errText.slice(0, 400)}`,
+       };
+     }
+ 
+     const json = (await res.json().catch(() => null)) as { data?: { id?: string } } | null;
+-    return { ok: true, providerRef: json?.data?.id };
++    return {
++      ok: true,
++      providerRef: json?.data?.id,
++      ...(input.imageUrl ? { mediaAttached, mediaError } : {}),
++    };
+   } catch (err) {
+     return {
+       ok: false,
+       error: err instanceof Error ? err.message : 'X publish failed',
+     };
+   }
+ }

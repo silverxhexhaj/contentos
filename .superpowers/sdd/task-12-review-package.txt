@@ -1,0 +1,310 @@
+=== COMMITS ===
+0a72bf6 Persist generated images server-side to fix storage RLS session failures
+
+=== STAT ===
+ app/api/ai/generate-image/route.ts | 48 +++++++++++++++++++++++++++++++++++++-
+ lib/ai/types.ts                    |  4 ++++
+ lib/db/queries.ts                  | 29 +++++++++++++++++++++++
+ lib/store/mediaStore.ts            |  6 +++++
+ lib/store/studioStore.ts           | 31 +++++++++++++++++++++++-
+ 5 files changed, 116 insertions(+), 2 deletions(-)
+
+=== DIFF ===
+diff --git a/app/api/ai/generate-image/route.ts b/app/api/ai/generate-image/route.ts
+index 99b1ed6..3a5dfd1 100644
+--- a/app/api/ai/generate-image/route.ts
++++ b/app/api/ai/generate-image/route.ts
+@@ -1,19 +1,20 @@
+ import { NextResponse } from 'next/server';
+ import type { GenerateImageRequest, GenerateImageResponse } from '@/lib/ai/types';
+ import { generateBrandImage } from '@/lib/ai/image';
+ import { hasImageProvider } from '@/lib/ai/models';
+ import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
+ import { requireUser } from '@/lib/auth/requireUser';
+-import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
++import { getBusinessBySlug, businessRowToApp, uploadMediaBytes, upsertMedia } from '@/lib/db/queries';
+ import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
+ import { createServiceClient } from '@/lib/db/supabase';
++import type { BizId, SeedMedia } from '@/lib/seed/types';
+ 
+ export async function POST(req: Request) {
+   const auth = await requireUser();
+   if (!auth) {
+     return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+   }
+   const { supabase, user } = auth;
+   let runId: string | null = null;
+   const started = Date.now();
+ 
+@@ -75,31 +76,76 @@ export async function POST(req: Request) {
+             provider: result.provider,
+           },
+           costUsd: result.costUsd,
+           latencyMs: Date.now() - started,
+         });
+       } catch {
+         /* ignore */
+       }
+     }
+ 
++    let mediaId: string | undefined;
++    let persistedUrl: string | undefined;
++    let storagePath: string | undefined;
++
++    try {
++      mediaId = 'img' + Date.now();
++      const bytes = Buffer.from(result.primary.base64, 'base64');
++      const uploaded = await uploadMediaBytes(
++        supabase,
++        bytes,
++        result.primary.mimeType,
++        user.id,
++        mediaId
++      );
++      persistedUrl = uploaded.url;
++      storagePath = uploaded.storagePath;
++
++      const media: SeedMedia = {
++        id: mediaId,
++        biz: (body.businessId as BizId) ?? '',
++        kind: 'AI',
++        title: `AI image — ${brand?.name ?? body.businessId ?? 'brand'}`,
++        tag: 'generated',
++        url: persistedUrl,
++        storagePath,
++      };
++      await upsertMedia(supabase, media, user.id, {
++        mime: result.primary.mimeType,
++        sizeBytes: bytes.byteLength,
++      });
++    } catch (persistErr) {
++      // Never fail the generation because of a storage hiccup — the caller
++      // still gets the base64 image for preview, just without a durable URL.
++      console.warn(
++        '[ai:generate-image] server-side persistence failed, returning base64 only',
++        persistErr instanceof Error ? persistErr.message : String(persistErr)
++      );
++      mediaId = undefined;
++      persistedUrl = undefined;
++      storagePath = undefined;
++    }
++
+     return NextResponse.json({
+       imageBase64: result.primary.base64,
+       mimeType: result.primary.mimeType,
+       concept: result.primary.concept,
+       promptUsed: result.promptUsed,
+       provider: result.provider,
+       variants: result.variants.map((v) => ({
+         imageBase64: v.base64,
+         mimeType: v.mimeType,
+         concept: v.concept,
+       })),
++      mediaId,
++      url: persistedUrl,
++      storagePath,
+     } satisfies GenerateImageResponse);
+   } catch (err) {
+     const message = err instanceof Error ? err.message : String(err);
+     console.error('[ai:generate-image] failed', message);
+     if (runId) {
+       try {
+         await completeGenerationRun(createServiceClient(), runId, {
+           status: 'failed',
+           error: message,
+           latencyMs: Date.now() - started,
+diff --git a/lib/ai/types.ts b/lib/ai/types.ts
+index 2c0636c..6803344 100644
+--- a/lib/ai/types.ts
++++ b/lib/ai/types.ts
+@@ -132,20 +132,24 @@ export interface ImageVariant {
+ }
+ 
+ export interface GenerateImageResponse {
+   imageBase64: string;
+   mimeType: string;
+   /** Additional variants when requested. */
+   variants?: ImageVariant[];
+   concept?: string;
+   promptUsed?: string;
+   provider?: 'gemini' | 'openai';
++  /** Present when the server persisted the primary image to the media store. */
++  mediaId?: string;
++  url?: string;
++  storagePath?: string;
+ }
+ 
+ export interface GenerateImageErrorResponse {
+   error: 'unavailable' | 'quota' | 'failed';
+   message?: string;
+ }
+ 
+ export interface BrandAutofillRequest {
+   name: string;
+   industry: string;
+diff --git a/lib/db/queries.ts b/lib/db/queries.ts
+index 9a3b538..f80006e 100644
+--- a/lib/db/queries.ts
++++ b/lib/db/queries.ts
+@@ -676,20 +676,49 @@ export async function upsertMedia(
+   if (error) throw error;
+   return mapMedia(data as MediaRow);
+ }
+ 
+ /** Delete a media asset by id (row only; caller removes the storage object). */
+ export async function deleteMedia(client: SupabaseClient, id: string): Promise<void> {
+   const { error } = await client.from("media").delete().eq("id", id);
+   if (error) throw error;
+ }
+ 
++/**
++ * Upload raw bytes to the `media` bucket under the user's folder and return
++ * the object path + public URL. Path is `<userId>/<mediaId>.<ext>`, with the
++ * extension derived from `contentType` (e.g. `image/png` -> `png`, falling
++ * back to `bin`). Used by server routes that have base64/bytes rather than a
++ * `File` (browser-only) — e.g. persisting AI-generated images.
++ */
++export async function uploadMediaBytes(
++  client: SupabaseClient,
++  bytes: Uint8Array,
++  contentType: string,
++  userId: string,
++  mediaId: string
++): Promise<{ storagePath: string; url: string }> {
++  const extFromType = contentType.includes("/") ? contentType.split("/").pop() : undefined;
++  const ext = (extFromType || "bin").toLowerCase();
++  const storagePath = `${userId}/${mediaId}.${ext}`;
++
++  const { error } = await client.storage.from("media").upload(storagePath, bytes, {
++    cacheControl: "3600",
++    upsert: true,
++    contentType,
++  });
++  if (error) throw error;
++
++  const { data } = client.storage.from("media").getPublicUrl(storagePath);
++  return { storagePath, url: data.publicUrl };
++}
++
+ /**
+  * Upload a file to the `media` bucket under the user's folder and return the
+  * object path + public URL. Path is `<userId>/<mediaId>.<ext>`.
+  */
+ export async function uploadMediaFile(
+   client: SupabaseClient,
+   file: File,
+   userId: string,
+   mediaId: string
+ ): Promise<{ storagePath: string; url: string }> {
+diff --git a/lib/store/mediaStore.ts b/lib/store/mediaStore.ts
+index 013e041..b99f2ec 100644
+--- a/lib/store/mediaStore.ts
++++ b/lib/store/mediaStore.ts
+@@ -4,20 +4,22 @@ import { createBrowserClient } from '@/lib/db/supabase';
+ import { upsertMedia, deleteMedia } from '@/lib/db/queries';
+ import { useAppStore } from '@/lib/store/appStore';
+ 
+ type MediaState = {
+   media: SeedMedia[];
+   hydrated: boolean;
+   userId: string | null;
+   saving: boolean;
+   hydrate: (media: SeedMedia[], userId: string) => void;
+   addMedia: (media: SeedMedia, extra?: { mime?: string; sizeBytes?: number }) => Promise<void>;
++  /** Prepend to local state only — no DB write. For media the server already persisted. */
++  addLocal: (media: SeedMedia) => void;
+   updateMedia: (id: string, patch: Partial<SeedMedia>) => Promise<void>;
+   removeMedia: (id: string) => Promise<void>;
+ };
+ 
+ function reportSaveError(err: unknown) {
+   console.error('Failed to save media changes', err);
+   useAppStore.getState().showToast('Could not save media changes');
+ }
+ 
+ export const useMediaStore = create<MediaState>((set, get) => ({
+@@ -40,20 +42,24 @@ export const useMediaStore = create<MediaState>((set, get) => ({
+     try {
+       await upsertMedia(createBrowserClient(), media, userId, extra);
+       set({ saving: false });
+     } catch (err) {
+       set({ media: previous, saving: false });
+       reportSaveError(err);
+       throw err;
+     }
+   },
+ 
++  addLocal: (media) => {
++    set((s) => ({ media: [media, ...s.media] }));
++  },
++
+   updateMedia: async (id, patch) => {
+     const previous = get().media;
+     set((s) => ({
+       media: s.media.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+       saving: true,
+     }));
+ 
+     const { userId, media } = get();
+     if (!userId) {
+       set({ saving: false });
+diff --git a/lib/store/studioStore.ts b/lib/store/studioStore.ts
+index 71b96f3..c0e71a5 100644
+--- a/lib/store/studioStore.ts
++++ b/lib/store/studioStore.ts
+@@ -411,25 +411,54 @@ function base64ToFile(base64: string, mimeType: string, name: string): File {
+ let genImageCounter = 0;
+ let pendingImageUpload: Promise<string | undefined> | null = null;
+ 
+ async function persistGeneratedImage(
+   data: GenerateImageResponse,
+   businessId: string
+ ): Promise<string | undefined> {
+   const userId = useMediaStore.getState().userId;
+   if (!userId) return undefined;
+ 
++  const biz = getBusiness(businessId);
++
++  // The generate-image route persists the primary image itself, using the
++  // request-scoped Supabase client so RLS's auth.uid() check always matches
++  // (unlike a browser client, whose session can be stale/desynced). When the
++  // server already saved it, mirror the row into local state only — do not
++  // re-upload from the browser or re-insert into the media table.
++  if (data.url) {
++    const media: SeedMedia = {
++      id: data.mediaId ?? `img${Date.now()}`,
++      biz: (businessId as BizId) ?? '',
++      kind: 'AI',
++      title: `AI image — ${biz?.name ?? businessId}`,
++      tag: 'generated',
++      url: data.url,
++      storagePath: data.storagePath,
++    };
++    useMediaStore.getState().addLocal(media);
++    useStudioStore.setState((s) => ({
++      imgUrl: s.imgGen ? media.url! : s.imgUrl,
++      variants: s.variants.map((v) => ({
++        ...v,
++        imageUrl: v.platform === s.preview ? media.url! : v.imageUrl || media.url!,
++      })),
++    }));
++    return media.url;
++  }
++
++  // Fallback (older server response without a persisted URL, or the
++  // server-side persistence failed): upload from the browser as before.
+   genImageCounter += 1;
+   const id = `img${Date.now()}${genImageCounter}`;
+   const ext = data.mimeType.split('/')[1] || 'png';
+   const file = base64ToFile(data.imageBase64, data.mimeType, `${id}.${ext}`);
+-  const biz = getBusiness(businessId);
+ 
+   try {
+     useStudioStore.setState({ imgPersisting: true });
+     const client = createBrowserClient();
+     const { storagePath, url } = await uploadMediaFile(client, file, userId, id);
+     const media: SeedMedia = {
+       id,
+       biz: (businessId as BizId) ?? '',
+       kind: 'AI',
+       title: `AI image — ${biz?.name ?? businessId}`,

@@ -1,0 +1,1012 @@
+=== COMMITS ===
+c851e57 Encrypt platform tokens at rest (AES-256-GCM) + gated X/LinkedIn OAuth
+
+=== STAT ===
+ app/api/oauth/[provider]/callback/route.ts | 174 +++++++++++++++++++++++++++++
+ app/api/oauth/[provider]/start/route.ts    |  62 ++++++++++
+ app/api/platform-account/route.ts          |  30 ++---
+ app/api/publish/route.ts                   |   6 +-
+ components/business/BusinessDetail.tsx     |  21 +++-
+ docs/oauth-setup.md                        |  56 ++++++++++
+ lib/crypto/tokenCipher.test.ts             |  91 +++++++++++++++
+ lib/crypto/tokenCipher.ts                  |  94 ++++++++++++++++
+ lib/oauth/providers.test.ts                | 119 ++++++++++++++++++++
+ lib/oauth/providers.ts                     | 117 +++++++++++++++++++
+ lib/platform/upsertPlatformAccount.ts      |  47 ++++++++
+ 11 files changed, 796 insertions(+), 21 deletions(-)
+
+=== DIFF ===
+diff --git a/app/api/oauth/[provider]/callback/route.ts b/app/api/oauth/[provider]/callback/route.ts
+new file mode 100644
+index 0000000..465e90a
+--- /dev/null
++++ b/app/api/oauth/[provider]/callback/route.ts
+@@ -0,0 +1,174 @@
++import { NextResponse } from 'next/server';
++import { cookies } from 'next/headers';
++import { requireUser } from '@/lib/auth/requireUser';
++import { createServiceClient } from '@/lib/db/supabase';
++import { upsertPlatformAccount } from '@/lib/platform/upsertPlatformAccount';
++import {
++  isOAuthProvider,
++  oauthConfigured,
++  redirectUri,
++  tokenEndpoint,
++  usesPkce,
++  clientId,
++  clientSecret,
++  configHint,
++  type OAuthProvider,
++} from '@/lib/oauth/providers';
++
++// Uses node:crypto (via upsertPlatformAccount → encryptToken) — Node runtime only.
++export const runtime = 'nodejs';
++
++/** Map OAuth provider → internal platform id used across the app. */
++const PLATFORM_ID: Record<OAuthProvider, string> = {
++  linkedin: 'li',
++  x: 'x',
++};
++
++interface TokenResponse {
++  access_token?: string;
++  refresh_token?: string;
++  expires_in?: number;
++  error?: string;
++}
++
++/**
++ * GET /api/oauth/:provider/callback?code=...&state=...
++ * Completes the OAuth handshake: verifies state, exchanges the code for a token,
++ * and persists an encrypted platform_account via the shared upsert helper.
++ *
++ * NOTE: the live handshake cannot be exercised in this environment (no real
++ * client secrets). The code is written to be correct and typecheck-clean; when
++ * secrets are configured it performs a standard authorization_code exchange.
++ */
++export async function GET(
++  req: Request,
++  ctx: { params: Promise<{ provider: string }> }
++) {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++
++  const { provider } = await ctx.params;
++  if (!isOAuthProvider(provider)) {
++    return NextResponse.json({ error: 'Unknown provider' }, { status: 404 });
++  }
++
++  if (!oauthConfigured(provider)) {
++    return NextResponse.json(
++      { error: 'unavailable', hint: configHint(provider) },
++      { status: 503 }
++    );
++  }
++
++  const errorRedirect = NextResponse.redirect(
++    new URL('/businesses?connect=error', req.url)
++  );
++
++  try {
++    const url = new URL(req.url);
++    const code = url.searchParams.get('code');
++    const returnedState = url.searchParams.get('state');
++
++    const jar = await cookies();
++    const savedState = jar.get(`oauth_state_${provider}`)?.value;
++    const businessId = jar.get(`oauth_biz_${provider}`)?.value;
++
++    // Clear the one-time cookies regardless of outcome.
++    const clearCookies = (res: NextResponse) => {
++      res.cookies.delete(`oauth_state_${provider}`);
++      res.cookies.delete(`oauth_biz_${provider}`);
++      return res;
++    };
++
++    if (!code || !returnedState || !savedState || returnedState !== savedState) {
++      return clearCookies(errorRedirect);
++    }
++    if (!businessId) {
++      return clearCookies(errorRedirect);
++    }
++
++    const token = await exchangeCode(provider, code, savedState);
++    if (!token.access_token) {
++      return clearCookies(errorRedirect);
++    }
++
++    const authorUrn =
++      provider === 'linkedin'
++        ? await fetchLinkedInAuthorUrn(token.access_token)
++        : null;
++
++    const svc = createServiceClient();
++    const { error } = await upsertPlatformAccount(svc, {
++      userId: auth.user.id,
++      businessId,
++      platform: PLATFORM_ID[provider],
++      accessToken: token.access_token,
++      authorUrn,
++      meta: {
++        oauth: true,
++        provider,
++        expiresIn: token.expires_in ?? null,
++        // Refresh token is also encrypted-at-rest if we ever store it separately;
++        // for now the access token is the credential we publish with.
++        hasRefreshToken: Boolean(token.refresh_token),
++      },
++    });
++
++    if (error) {
++      return clearCookies(errorRedirect);
++    }
++
++    return clearCookies(
++      NextResponse.redirect(new URL('/businesses?connect=ok', req.url))
++    );
++  } catch (err) {
++    // Never log token/secret material — only a generic marker.
++    console.error('[oauth callback]', provider, err instanceof Error ? err.message : 'failed');
++    return errorRedirect;
++  }
++}
++
++async function exchangeCode(
++  provider: OAuthProvider,
++  code: string,
++  verifier: string
++): Promise<TokenResponse> {
++  const body = new URLSearchParams({
++    grant_type: 'authorization_code',
++    code,
++    redirect_uri: redirectUri(provider),
++    client_id: clientId(provider) ?? '',
++    client_secret: clientSecret(provider) ?? '',
++  });
++
++  if (usesPkce(provider)) {
++    // `plain` PKCE: verifier == the state we issued at /start.
++    body.set('code_verifier', verifier);
++  }
++
++  const res = await fetch(tokenEndpoint(provider), {
++    method: 'POST',
++    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
++    body: body.toString(),
++  });
++
++  if (!res.ok) {
++    return { error: `token_endpoint_${res.status}` };
++  }
++  return (await res.json()) as TokenResponse;
++}
++
++/** Best-effort: resolve the LinkedIn member URN via the OpenID userinfo endpoint. */
++async function fetchLinkedInAuthorUrn(accessToken: string): Promise<string | null> {
++  try {
++    const res = await fetch('https://api.linkedin.com/v2/userinfo', {
++      headers: { Authorization: `Bearer ${accessToken}` },
++    });
++    if (!res.ok) return null;
++    const info = (await res.json()) as { sub?: string };
++    return info.sub ? `urn:li:person:${info.sub}` : null;
++  } catch {
++    return null;
++  }
++}
+diff --git a/app/api/oauth/[provider]/start/route.ts b/app/api/oauth/[provider]/start/route.ts
+new file mode 100644
+index 0000000..3257472
+--- /dev/null
++++ b/app/api/oauth/[provider]/start/route.ts
+@@ -0,0 +1,62 @@
++import { NextResponse } from 'next/server';
++import { requireUser } from '@/lib/auth/requireUser';
++import {
++  buildAuthorizeUrl,
++  configHint,
++  generateState,
++  isOAuthProvider,
++  oauthConfigured,
++} from '@/lib/oauth/providers';
++
++// Uses node:crypto (via generateState) — keep off the edge runtime.
++export const runtime = 'nodejs';
++
++const STATE_MAX_AGE = 60 * 10; // 10 minutes
++
++/**
++ * GET /api/oauth/:provider/start?businessId=...
++ * Begins the OAuth handshake for X / LinkedIn. Gated behind env config: returns
++ * `{ error: 'unavailable' }` when the provider's client id/secret/redirect base
++ * are not set, so the app runs fine in this secret-less environment.
++ */
++export async function GET(
++  req: Request,
++  ctx: { params: Promise<{ provider: string }> }
++) {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++
++  const { provider } = await ctx.params;
++  if (!isOAuthProvider(provider)) {
++    return NextResponse.json({ error: 'Unknown provider' }, { status: 404 });
++  }
++
++  if (!oauthConfigured(provider)) {
++    return NextResponse.json(
++      { error: 'unavailable', hint: configHint(provider) },
++      { status: 503 }
++    );
++  }
++
++  const businessId = new URL(req.url).searchParams.get('businessId');
++  if (!businessId) {
++    return NextResponse.json({ error: 'businessId required' }, { status: 400 });
++  }
++
++  const state = generateState();
++  const res = NextResponse.redirect(buildAuthorizeUrl(provider, state));
++
++  const cookieOpts = {
++    httpOnly: true,
++    secure: true,
++    sameSite: 'lax' as const,
++    path: '/',
++    maxAge: STATE_MAX_AGE,
++  };
++  res.cookies.set(`oauth_state_${provider}`, state, cookieOpts);
++  res.cookies.set(`oauth_biz_${provider}`, businessId, cookieOpts);
++
++  return res;
++}
+diff --git a/app/api/platform-account/route.ts b/app/api/platform-account/route.ts
+index 25899db..779aad0 100644
+--- a/app/api/platform-account/route.ts
++++ b/app/api/platform-account/route.ts
+@@ -1,13 +1,17 @@
+ import { NextResponse } from 'next/server';
+ import { requireUser } from '@/lib/auth/requireUser';
+ import { createServiceClient } from '@/lib/db/supabase';
++import { upsertPlatformAccount } from '@/lib/platform/upsertPlatformAccount';
++
++// node:crypto (via encryptToken) — keep off the edge runtime.
++export const runtime = 'nodejs';
+ 
+ /**
+  * Connect a platform account for live publishing.
+  * LinkedIn is the first production adapter — stores access token + author URN in meta.
+  */
+ interface ConnectBody {
+   businessId: string;
+   platform: string;
+   handle?: string;
+   accessToken: string;
+@@ -29,38 +33,28 @@ export async function POST(req: Request) {
+ 
+     const platform = body.platform.toLowerCase();
+     if (platform === 'li' && !body.authorUrn?.startsWith('urn:li:')) {
+       return NextResponse.json(
+         { error: 'LinkedIn requires authorUrn (urn:li:person:… or urn:li:organization:…)' },
+         { status: 400 }
+       );
+     }
+ 
+     const svc = createServiceClient();
+-    const { data, error } = await svc
+-      .from('platform_account')
+-      .upsert(
+-        {
+-          user_id: auth.user.id,
+-          biz: body.businessId,
+-          platform,
+-          handle: body.handle || null,
+-          access_token_enc: body.accessToken.trim(),
+-          meta: {
+-            authorUrn: body.authorUrn || null,
+-            connectedAt: new Date().toISOString(),
+-          },
+-        },
+-        { onConflict: 'user_id,biz,platform' }
+-      )
+-      .select('id, platform, handle')
+-      .single();
++    const { data, error } = await upsertPlatformAccount(svc, {
++      userId: auth.user.id,
++      businessId: body.businessId,
++      platform,
++      handle: body.handle || null,
++      accessToken: body.accessToken,
++      authorUrn: body.authorUrn || null,
++    });
+ 
+     if (error) {
+       return NextResponse.json({ error: error.message }, { status: 500 });
+     }
+ 
+     return NextResponse.json({ ok: true, account: data });
+   } catch (err) {
+     console.error('[platform-account]', err);
+     return NextResponse.json({ error: 'failed' }, { status: 500 });
+   }
+diff --git a/app/api/publish/route.ts b/app/api/publish/route.ts
+index bbdecae..15c1837 100644
+--- a/app/api/publish/route.ts
++++ b/app/api/publish/route.ts
+@@ -1,14 +1,18 @@
+ import { NextResponse } from 'next/server';
+ import { requireUser } from '@/lib/auth/requireUser';
+ import { createServiceClient } from '@/lib/db/supabase';
+ import { publishLinkedInPost } from '@/lib/publish/linkedin';
++import { decryptToken } from '@/lib/crypto/tokenCipher';
++
++// node:crypto (via decryptToken) — keep off the edge runtime.
++export const runtime = 'nodejs';
+ 
+ /**
+  * Publish adapter entrypoint.
+  * - LinkedIn with connected platform_account → live UGC publish + durable job.
+  * - Other platforms / missing credentials → export-only handoff mode.
+  */
+ 
+ interface PublishBody {
+   businessId: string;
+   platforms: string[];
+@@ -95,21 +99,21 @@ export async function POST(req: Request) {
+       if (error) {
+         jobs.push({ platform, status: 'export_only', error: error.message });
+         continue;
+       }
+ 
+       // One real adapter: LinkedIn UGC Posts
+       if (platform === 'li') {
+         const meta = (account.meta ?? {}) as { authorUrn?: string; externalId?: string };
+         const authorUrn = meta.authorUrn || meta.externalId || '';
+         const result = await publishLinkedInPost({
+-          accessToken: account.access_token_enc,
++          accessToken: decryptToken(account.access_token_enc),
+           authorUrn,
+           caption,
+           imageUrl: body.imageUrl,
+         });
+ 
+         await svc
+           .from('publish_job')
+           .update({
+             status: result.ok ? 'published' : 'failed',
+             provider_ref: result.providerRef ?? null,
+diff --git a/components/business/BusinessDetail.tsx b/components/business/BusinessDetail.tsx
+index 0288c96..6a3abc9 100644
+--- a/components/business/BusinessDetail.tsx
++++ b/components/business/BusinessDetail.tsx
+@@ -477,25 +477,42 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
+                     {plat?.name ?? acc.pl} · {acc.f} followers
+                   </div>
+                 </div>
+                 <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: '#15803d' }}>
+                   <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#15803d' }} />
+                   Connected
+                 </span>
+               </div>
+             );
+           })}
++          <div style={{ display: 'flex', gap: 8, padding: '11px 16px 4px', flexWrap: 'wrap' }}>
++            <a
++              href={`/api/oauth/x/start?businessId=${encodeURIComponent(bizId)}`}
++              style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', textDecoration: 'none', padding: '6px 12px', border: '1px solid var(--border)', borderRadius: 8 }}
++            >
++              Connect X
++            </a>
++            <a
++              href={`/api/oauth/linkedin/start?businessId=${encodeURIComponent(bizId)}`}
++              style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', textDecoration: 'none', padding: '6px 12px', border: '1px solid var(--border)', borderRadius: 8 }}
++            >
++              Connect LinkedIn
++            </a>
++          </div>
++          <div style={{ padding: '2px 16px', fontSize: 10, color: 'var(--ink-muted)' }}>
++            OAuth is available once the provider keys are configured; until then these return “unavailable”.
++          </div>
+           <div
+             onClick={async () => {
+               const handle = window.prompt('LinkedIn handle (display only)', biz.handle || '');
+               if (handle == null) return;
+-              const token = window.prompt('LinkedIn access token (stored encrypted at rest via DB)');
++              const token = window.prompt('LinkedIn access token (encrypted at rest when TOKEN_ENC_KEY is set; stored as plain: in dev)');
+               if (!token?.trim()) {
+                 showToast('Token required for live LinkedIn publishing');
+                 return;
+               }
+               const urn = window.prompt('Author URN (urn:li:person:… or urn:li:organization:…)');
+               if (!urn?.startsWith('urn:li:')) {
+                 showToast('Valid LinkedIn URN required');
+                 return;
+               }
+               try {
+@@ -515,21 +532,21 @@ export default function BusinessDetail({ bizId, onBack }: BusinessDetailProps) {
+                   showToast(data.error || 'Could not connect LinkedIn');
+                   return;
+                 }
+                 showToast('LinkedIn connected — Publish now will post live when enabled');
+               } catch {
+                 showToast('Could not connect LinkedIn');
+               }
+             }}
+             style={{ padding: '11px 16px', fontSize: 11.5, fontWeight: 600, color: 'var(--accent)', cursor: 'pointer' }}
+           >
+-            + Connect LinkedIn (live publish)
++            + Connect LinkedIn manually (paste token — fallback)
+           </div>
+           <div style={{ padding: '0 16px 12px', fontSize: 10.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+             Other platforms stay export-only until their adapters ship. Use Export package for ZIP handoff anytime.
+           </div>
+         </Card>
+       )}
+ 
+       {tab === 'media' && (
+         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 11 }}>
+           {media.length === 0 && (
+diff --git a/docs/oauth-setup.md b/docs/oauth-setup.md
+new file mode 100644
+index 0000000..5ff4890
+--- /dev/null
++++ b/docs/oauth-setup.md
+@@ -0,0 +1,56 @@
++# OAuth & token encryption setup
++
++ContentOS encrypts platform access tokens at rest and can connect X / LinkedIn
++via OAuth. Both features are **gated behind env vars** — the app runs fine
++without them (tokens fall back to a `plain:` dev marker, OAuth returns
++`{ "error": "unavailable" }`).
++
++## Environment variables
++
++| Var | Purpose |
++| --- | --- |
++| `TOKEN_ENC_KEY` | 32-byte AES-256-GCM key (base64 **or** hex). Encrypts `platform_account.access_token_enc` at rest. |
++| `OAUTH_REDIRECT_BASE` | Public base URL of the app, e.g. `https://app.example.com`. Used to build redirect URIs. |
++| `X_CLIENT_ID` / `X_CLIENT_SECRET` | X (Twitter) OAuth 2.0 app credentials. |
++| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | LinkedIn OAuth 2.0 app credentials. |
++
++### Generate `TOKEN_ENC_KEY`
++
++```bash
++openssl rand -base64 32
++```
++
++(A 64-char hex string is also accepted.) Without it, tokens are stored as
++`plain:<token>` and a one-time warning is logged. **Legacy plaintext rows**
++written before this change still decrypt (they pass through unchanged), so no
++migration is required — new writes are encrypted once the key is set.
++
++## Redirect URIs to register
++
++Register these callback URLs with each provider (they must match
++`OAUTH_REDIRECT_BASE`):
++
++- X: `${OAUTH_REDIRECT_BASE}/api/oauth/x/callback`
++- LinkedIn: `${OAUTH_REDIRECT_BASE}/api/oauth/linkedin/callback`
++
++## Scopes
++
++- **X:** `tweet.write tweet.read users.read offline.access` (PKCE, `plain` method).
++- **LinkedIn:** `w_member_social openid profile` (member URN resolved via
++  `/v2/userinfo`).
++
++## Flow
++
++1. UI links to `/api/oauth/<provider>/start?businessId=<id>`.
++2. `start` sets short-lived httpOnly/secure cookies (`oauth_state_*`,
++   `oauth_biz_*`) and redirects to the provider authorize URL.
++3. `callback` verifies `state`, exchanges the code at the provider token
++   endpoint, then persists an **encrypted** `platform_account` via the shared
++   `upsertPlatformAccount` helper and redirects to `/businesses?connect=ok`
++   (`?connect=error` on any failure).
++
++The manual paste path (`POST /api/platform-account`) remains as a fallback and
++uses the same encrypting upsert helper.
++
++> The live handshake requires real provider secrets and cannot be exercised in
++> a secret-less environment; the pure URL/config logic is covered by unit tests.
+diff --git a/lib/crypto/tokenCipher.test.ts b/lib/crypto/tokenCipher.test.ts
+new file mode 100644
+index 0000000..45a41db
+--- /dev/null
++++ b/lib/crypto/tokenCipher.test.ts
+@@ -0,0 +1,91 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { randomBytes } from 'node:crypto';
++
++// A valid 32-byte key (base64) used for the "key configured" tests.
++const KEY_B64 = randomBytes(32).toString('base64');
++
++describe('tokenCipher', () => {
++  const original = process.env.TOKEN_ENC_KEY;
++
++  afterEach(() => {
++    if (original === undefined) delete process.env.TOKEN_ENC_KEY;
++    else process.env.TOKEN_ENC_KEY = original;
++    vi.resetModules();
++    vi.restoreAllMocks();
++  });
++
++  describe('with TOKEN_ENC_KEY configured', () => {
++    beforeEach(() => {
++      process.env.TOKEN_ENC_KEY = KEY_B64;
++      vi.resetModules();
++    });
++
++    it('hasTokenKey() is true', async () => {
++      const { hasTokenKey } = await import('./tokenCipher');
++      expect(hasTokenKey()).toBe(true);
++    });
++
++    it('round-trips a token', async () => {
++      const { encryptToken, decryptToken } = await import('./tokenCipher');
++      const plain = 'super-secret-linkedin-token-12345';
++      const stored = encryptToken(plain);
++      expect(decryptToken(stored)).toBe(plain);
++    });
++
++    it('v1: output does not equal or contain the plaintext', async () => {
++      const { encryptToken } = await import('./tokenCipher');
++      const plain = 'a-recognizable-plaintext-value';
++      const stored = encryptToken(plain);
++      expect(stored.startsWith('v1:')).toBe(true);
++      expect(stored).not.toBe(plain);
++      expect(stored.includes(plain)).toBe(false);
++    });
++
++    it('produces a fresh IV each call (distinct ciphertexts)', async () => {
++      const { encryptToken } = await import('./tokenCipher');
++      expect(encryptToken('same')).not.toBe(encryptToken('same'));
++    });
++
++    it('throws on a tampered ciphertext', async () => {
++      const { encryptToken, decryptToken } = await import('./tokenCipher');
++      const stored = encryptToken('tamper-me');
++      const parts = stored.split(':');
++      // Flip a character in the ciphertext segment.
++      const ct = parts[2];
++      parts[2] = ct[0] === 'A' ? 'B' + ct.slice(1) : 'A' + ct.slice(1);
++      expect(() => decryptToken(parts.join(':'))).toThrow();
++    });
++
++    it('passes a bare legacy value through unchanged', async () => {
++      const { decryptToken } = await import('./tokenCipher');
++      const legacy = 'legacy-plaintext-token-no-prefix';
++      expect(decryptToken(legacy)).toBe(legacy);
++    });
++  });
++
++  describe('with TOKEN_ENC_KEY unset', () => {
++    beforeEach(() => {
++      delete process.env.TOKEN_ENC_KEY;
++      vi.resetModules();
++    });
++
++    it('hasTokenKey() is false', async () => {
++      const { hasTokenKey } = await import('./tokenCipher');
++      expect(hasTokenKey()).toBe(false);
++    });
++
++    it('encryptToken returns a plain:-prefixed value and warns once', async () => {
++      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
++      const { encryptToken } = await import('./tokenCipher');
++      const stored = encryptToken('dev-token');
++      expect(stored).toBe('plain:dev-token');
++      encryptToken('another'); // should not warn again
++      expect(warn).toHaveBeenCalledTimes(1);
++    });
++
++    it('decryptToken strips the plain: prefix', async () => {
++      const { decryptToken } = await import('./tokenCipher');
++      expect(decryptToken('plain:dev-token')).toBe('dev-token');
++    });
++  });
++});
+diff --git a/lib/crypto/tokenCipher.ts b/lib/crypto/tokenCipher.ts
+new file mode 100644
+index 0000000..f15a01e
+--- /dev/null
++++ b/lib/crypto/tokenCipher.ts
+@@ -0,0 +1,94 @@
++import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
++
++/**
++ * Token cipher — AES-256-GCM encryption at rest for platform access tokens.
++ *
++ * Stored format (encrypted):  "v1:<iv_b64>:<ct_b64>:<tag_b64>"
++ * Stored format (dev, no key): "plain:<token>"
++ * Legacy rows (bare value):    returned as-is by decryptToken.
++ *
++ * Never log the plaintext token or the key material.
++ */
++
++const VERSION = 'v1';
++const IV_BYTES = 12; // GCM standard nonce length
++const KEY_BYTES = 32; // AES-256
++
++let warnedNoKey = false;
++
++/** Parse the TOKEN_ENC_KEY env var. Accepts base64 or hex; must decode to 32 bytes. */
++function readKey(): Buffer | null {
++  const raw = process.env.TOKEN_ENC_KEY?.trim();
++  if (!raw) return null;
++
++  // Try hex first when it looks like hex (64 chars, hex alphabet).
++  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
++    const buf = Buffer.from(raw, 'hex');
++    if (buf.length === KEY_BYTES) return buf;
++  }
++
++  // Otherwise treat as base64 (standard or url-safe).
++  const b64 = Buffer.from(raw, 'base64');
++  if (b64.length === KEY_BYTES) return b64;
++
++  throw new Error(
++    `TOKEN_ENC_KEY must decode to ${KEY_BYTES} bytes (base64 or hex). Got ${b64.length} bytes.`
++  );
++}
++
++export function hasTokenKey(): boolean {
++  return readKey() !== null;
++}
++
++export function encryptToken(plain: string): string {
++  const key = readKey();
++  if (!key) {
++    if (!warnedNoKey) {
++      warnedNoKey = true;
++      console.warn(
++        '[tokenCipher] TOKEN_ENC_KEY is unset — platform tokens are stored UNENCRYPTED (plain:). Set TOKEN_ENC_KEY for encryption at rest.'
++      );
++    }
++    return `plain:${plain}`;
++  }
++
++  const iv = randomBytes(IV_BYTES);
++  const cipher = createCipheriv('aes-256-gcm', key, iv);
++  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
++  const tag = cipher.getAuthTag();
++
++  return [
++    VERSION,
++    iv.toString('base64'),
++    ct.toString('base64'),
++    tag.toString('base64'),
++  ].join(':');
++}
++
++export function decryptToken(stored: string): string {
++  if (stored.startsWith(`${VERSION}:`)) {
++    const key = readKey();
++    if (!key) {
++      throw new Error('[tokenCipher] cannot decrypt v1 token — TOKEN_ENC_KEY is unset.');
++    }
++    const [, ivB64, ctB64, tagB64] = stored.split(':');
++    if (!ivB64 || !ctB64 || !tagB64) {
++      throw new Error('[tokenCipher] malformed v1 token.');
++    }
++    const iv = Buffer.from(ivB64, 'base64');
++    const ct = Buffer.from(ctB64, 'base64');
++    const tag = Buffer.from(tagB64, 'base64');
++
++    const decipher = createDecipheriv('aes-256-gcm', key, iv);
++    decipher.setAuthTag(tag);
++    const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
++    return plain.toString('utf8');
++  }
++
++  if (stored.startsWith('plain:')) {
++    return stored.slice('plain:'.length);
++  }
++
++  // Legacy plaintext row written before encryption was added.
++  return stored;
++}
+diff --git a/lib/oauth/providers.test.ts b/lib/oauth/providers.test.ts
+new file mode 100644
+index 0000000..d5a0fe9
+--- /dev/null
++++ b/lib/oauth/providers.test.ts
+@@ -0,0 +1,119 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++
++const ENV_KEYS = [
++  'X_CLIENT_ID',
++  'X_CLIENT_SECRET',
++  'LINKEDIN_CLIENT_ID',
++  'LINKEDIN_CLIENT_SECRET',
++  'OAUTH_REDIRECT_BASE',
++] as const;
++
++describe('oauth/providers', () => {
++  const saved: Record<string, string | undefined> = {};
++
++  beforeEach(() => {
++    for (const k of ENV_KEYS) saved[k] = process.env[k];
++    vi.resetModules();
++  });
++
++  afterEach(() => {
++    for (const k of ENV_KEYS) {
++      if (saved[k] === undefined) delete process.env[k];
++      else process.env[k] = saved[k];
++    }
++    vi.resetModules();
++  });
++
++  function configureAll() {
++    process.env.X_CLIENT_ID = 'x-client-123';
++    process.env.X_CLIENT_SECRET = 'x-secret';
++    process.env.LINKEDIN_CLIENT_ID = 'li-client-456';
++    process.env.LINKEDIN_CLIENT_SECRET = 'li-secret';
++    process.env.OAUTH_REDIRECT_BASE = 'https://app.example.com';
++  }
++
++  it('oauthConfigured is true for linkedin when all vars set', async () => {
++    configureAll();
++    const { oauthConfigured } = await import('./providers');
++    expect(oauthConfigured('linkedin')).toBe(true);
++    expect(oauthConfigured('x')).toBe(true);
++  });
++
++  it('oauthConfigured is false when a var is missing', async () => {
++    configureAll();
++    delete process.env.LINKEDIN_CLIENT_SECRET;
++    const { oauthConfigured } = await import('./providers');
++    expect(oauthConfigured('linkedin')).toBe(false);
++    // x is unaffected
++    expect(oauthConfigured('x')).toBe(true);
++  });
++
++  it('oauthConfigured is false when redirect base is missing', async () => {
++    configureAll();
++    delete process.env.OAUTH_REDIRECT_BASE;
++    const { oauthConfigured } = await import('./providers');
++    expect(oauthConfigured('x')).toBe(false);
++    expect(oauthConfigured('linkedin')).toBe(false);
++  });
++
++  it('redirectUri uses OAUTH_REDIRECT_BASE and provider path', async () => {
++    configureAll();
++    const { redirectUri } = await import('./providers');
++    expect(redirectUri('x')).toBe('https://app.example.com/api/oauth/x/callback');
++    expect(redirectUri('linkedin')).toBe(
++      'https://app.example.com/api/oauth/linkedin/callback'
++    );
++  });
++
++  it('buildAuthorizeUrl (linkedin) contains client id, redirect_uri, scopes, state', async () => {
++    configureAll();
++    const { buildAuthorizeUrl } = await import('./providers');
++    const url = new URL(buildAuthorizeUrl('linkedin', 'state-abc'));
++    expect(url.origin + url.pathname).toBe('https://www.linkedin.com/oauth/v2/authorization');
++    expect(url.searchParams.get('client_id')).toBe('li-client-456');
++    expect(url.searchParams.get('redirect_uri')).toBe(
++      'https://app.example.com/api/oauth/linkedin/callback'
++    );
++    expect(url.searchParams.get('state')).toBe('state-abc');
++    expect(url.searchParams.get('response_type')).toBe('code');
++    const scope = url.searchParams.get('scope') ?? '';
++    expect(scope).toContain('w_member_social');
++    expect(scope).toContain('openid');
++    expect(scope).toContain('profile');
++  });
++
++  it('buildAuthorizeUrl (x) contains client id, redirect_uri, scopes, state, PKCE', async () => {
++    configureAll();
++    const { buildAuthorizeUrl } = await import('./providers');
++    const url = new URL(buildAuthorizeUrl('x', 'state-xyz'));
++    expect(url.origin + url.pathname).toBe('https://twitter.com/i/oauth2/authorize');
++    expect(url.searchParams.get('client_id')).toBe('x-client-123');
++    expect(url.searchParams.get('redirect_uri')).toBe(
++      'https://app.example.com/api/oauth/x/callback'
++    );
++    expect(url.searchParams.get('state')).toBe('state-xyz');
++    const scope = url.searchParams.get('scope') ?? '';
++    expect(scope).toContain('tweet.write');
++    expect(scope).toContain('offline.access');
++    // X uses PKCE; challenge params must be present.
++    expect(url.searchParams.get('code_challenge')).toBeTruthy();
++    expect(url.searchParams.get('code_challenge_method')).toBe('plain');
++  });
++
++  it('tokenEndpoint returns the provider token URLs', async () => {
++    const { tokenEndpoint } = await import('./providers');
++    expect(tokenEndpoint('x')).toBe('https://api.twitter.com/2/oauth2/token');
++    expect(tokenEndpoint('linkedin')).toBe(
++      'https://www.linkedin.com/oauth/v2/accessToken'
++    );
++  });
++
++  it('generateState returns distinct URL-safe strings', async () => {
++    const { generateState } = await import('./providers');
++    const a = generateState();
++    const b = generateState();
++    expect(a).not.toBe(b);
++    expect(a).toMatch(/^[A-Za-z0-9_-]+$/);
++    expect(a.length).toBeGreaterThanOrEqual(16);
++  });
++});
+diff --git a/lib/oauth/providers.ts b/lib/oauth/providers.ts
+new file mode 100644
+index 0000000..b7390f6
+--- /dev/null
++++ b/lib/oauth/providers.ts
+@@ -0,0 +1,117 @@
++import { randomBytes } from 'node:crypto';
++
++/**
++ * OAuth provider config + pure URL builders for X and LinkedIn.
++ *
++ * Everything here is pure/config: it reads env vars but performs no network I/O,
++ * so the URL-building logic is unit-testable without live secrets. Live handshake
++ * (token exchange) happens in the route handlers.
++ *
++ * Env vars:
++ *   X_CLIENT_ID / X_CLIENT_SECRET
++ *   LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET
++ *   OAUTH_REDIRECT_BASE  (e.g. https://app.example.com)
++ */
++
++export type OAuthProvider = 'x' | 'linkedin';
++
++interface ProviderSpec {
++  authorizeUrl: string;
++  tokenUrl: string;
++  scopes: string[];
++  clientIdEnv: string;
++  clientSecretEnv: string;
++  /** X requires PKCE. */
++  pkce: boolean;
++}
++
++const PROVIDERS: Record<OAuthProvider, ProviderSpec> = {
++  x: {
++    authorizeUrl: 'https://twitter.com/i/oauth2/authorize',
++    tokenUrl: 'https://api.twitter.com/2/oauth2/token',
++    scopes: ['tweet.write', 'tweet.read', 'users.read', 'offline.access'],
++    clientIdEnv: 'X_CLIENT_ID',
++    clientSecretEnv: 'X_CLIENT_SECRET',
++    pkce: true,
++  },
++  linkedin: {
++    authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
++    tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
++    scopes: ['w_member_social', 'openid', 'profile'],
++    clientIdEnv: 'LINKEDIN_CLIENT_ID',
++    clientSecretEnv: 'LINKEDIN_CLIENT_SECRET',
++    pkce: false,
++  },
++};
++
++export function isOAuthProvider(p: string): p is OAuthProvider {
++  return p === 'x' || p === 'linkedin';
++}
++
++function redirectBase(): string | undefined {
++  return process.env.OAUTH_REDIRECT_BASE?.trim() || undefined;
++}
++
++export function clientId(p: OAuthProvider): string | undefined {
++  return process.env[PROVIDERS[p].clientIdEnv]?.trim() || undefined;
++}
++
++export function clientSecret(p: OAuthProvider): string | undefined {
++  return process.env[PROVIDERS[p].clientSecretEnv]?.trim() || undefined;
++}
++
++export function oauthConfigured(p: OAuthProvider): boolean {
++  return Boolean(clientId(p) && clientSecret(p) && redirectBase());
++}
++
++/** Human-readable hint listing the env vars needed to configure a provider. */
++export function configHint(p: OAuthProvider): string {
++  const spec = PROVIDERS[p];
++  return `Set ${spec.clientIdEnv}, ${spec.clientSecretEnv} and OAUTH_REDIRECT_BASE to enable ${p} OAuth.`;
++}
++
++export function redirectUri(p: OAuthProvider): string {
++  const base = redirectBase() ?? '';
++  return `${base}/api/oauth/${p}/callback`;
++}
++
++export function tokenEndpoint(p: OAuthProvider): string {
++  return PROVIDERS[p].tokenUrl;
++}
++
++export function scopesFor(p: OAuthProvider): string[] {
++  return PROVIDERS[p].scopes;
++}
++
++export function usesPkce(p: OAuthProvider): boolean {
++  return PROVIDERS[p].pkce;
++}
++
++/** Random, URL-safe opaque state string (also reused as the PKCE verifier for X). */
++export function generateState(): string {
++  return randomBytes(24).toString('base64url');
++}
++
++/**
++ * Build the provider authorize URL. For X (PKCE) the `state` doubles as the
++ * `code_verifier`; we send it as a `plain` code_challenge so the callback can
++ * verify using the state cookie it already holds.
++ */
++export function buildAuthorizeUrl(p: OAuthProvider, state: string): string {
++  const spec = PROVIDERS[p];
++  const params = new URLSearchParams({
++    response_type: 'code',
++    client_id: clientId(p) ?? '',
++    redirect_uri: redirectUri(p),
++    scope: spec.scopes.join(' '),
++    state,
++  });
++
++  if (spec.pkce) {
++    // `plain` method: code_challenge == code_verifier == state.
++    params.set('code_challenge', state);
++    params.set('code_challenge_method', 'plain');
++  }
++
++  return `${spec.authorizeUrl}?${params.toString()}`;
++}
+diff --git a/lib/platform/upsertPlatformAccount.ts b/lib/platform/upsertPlatformAccount.ts
+new file mode 100644
+index 0000000..48ffc6d
+--- /dev/null
++++ b/lib/platform/upsertPlatformAccount.ts
+@@ -0,0 +1,47 @@
++import type { SupabaseClient } from '@supabase/supabase-js';
++import { encryptToken } from '@/lib/crypto/tokenCipher';
++
++/**
++ * Shared platform-account upsert used by both the manual connect route and the
++ * OAuth callback. ALWAYS encrypts the access token at rest via encryptToken()
++ * (AES-256-GCM when TOKEN_ENC_KEY is set; `plain:`-marked in dev otherwise).
++ *
++ * Never log `accessToken` or the stored value.
++ */
++export interface UpsertPlatformAccountInput {
++  userId: string;
++  businessId: string;
++  platform: string;
++  accessToken: string;
++  handle?: string | null;
++  authorUrn?: string | null;
++  /** Extra provider metadata merged into `meta` (e.g. refresh token, externalId). */
++  meta?: Record<string, unknown>;
++}
++
++export async function upsertPlatformAccount(
++  svc: SupabaseClient,
++  input: UpsertPlatformAccountInput
++) {
++  const platform = input.platform.toLowerCase();
++
++  return svc
++    .from('platform_account')
++    .upsert(
++      {
++        user_id: input.userId,
++        biz: input.businessId,
++        platform,
++        handle: input.handle || null,
++        access_token_enc: encryptToken(input.accessToken.trim()),
++        meta: {
++          authorUrn: input.authorUrn || null,
++          connectedAt: new Date().toISOString(),
++          ...(input.meta ?? {}),
++        },
++      },
++      { onConflict: 'user_id,biz,platform' }
++    )
++    .select('id, platform, handle')
++    .single();
++}

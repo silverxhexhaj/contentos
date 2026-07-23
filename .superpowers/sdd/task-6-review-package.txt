@@ -1,0 +1,862 @@
+=== COMMITS ===
+62ea927 Add Studio "Review with AI" chat rail (task 6)
+
+=== STAT ===
+ .superpowers/sdd/task-6-brief.md  |  78 +++++++++++++++++
+ .superpowers/sdd/task-6-report.md |  76 +++++++++++++++++
+ app/(app)/create/page.tsx         |  39 ++++++++-
+ app/api/ai/assistant/route.ts     | 143 +++++++++++++++++++++++++++++++
+ app/api/ai/transform/route.ts     |  15 +---
+ components/studio/StudioChat.tsx  | 173 ++++++++++++++++++++++++++++++++++++++
+ lib/ai/assistantPrompt.test.ts    | 129 ++++++++++++++++++++++++++++
+ lib/ai/assistantPrompt.ts         |  65 ++++++++++++++
+ lib/ai/types.ts                   |  17 ++++
+ 9 files changed, 720 insertions(+), 15 deletions(-)
+
+=== DIFF ===
+diff --git a/.superpowers/sdd/task-6-brief.md b/.superpowers/sdd/task-6-brief.md
+new file mode 100644
+index 0000000..63c112b
+--- /dev/null
++++ b/.superpowers/sdd/task-6-brief.md
+@@ -0,0 +1,78 @@
++# Task 6 — Studio "Review with AI" chat rail
++
++Steal the competitor ("Stanley") core feel — a persistent chat with your content agent — without
++building a messaging platform. Add a **collapsible chat panel inside the Create Studio**, scoped to
++the current draft, where the user types freeform instructions ("make hook 2 punchier", "tighten the
++CTA", "more playful") and the assistant replies conversationally and, when appropriate, returns a
++revised caption the user can apply. It calls a new isolated endpoint (do NOT overload the fixed-kind
++`/api/ai/transform` route).
++
++## Global constraints (same as all tasks)
++1. **Modified Next.js** — read `node_modules/next/dist/docs/` before writing the route handler / page
++   (`AGENTS.md`). Match the handler style + guards in `app/api/ai/transform/route.ts`.
++2. `npm test` and `npm run lint` must pass; typecheck changed files. Include output in report.
++3. Clean tree on branch `feature/stanley-adoption`; commit only this task's files.
++4. Must **degrade gracefully** with no AI key: the endpoint returns `{ error: 'unavailable' }` and the
++   chat shows a friendly "AI is off — add an Anthropic API key" message (mirror how the calendar's
++   Plan Week handles `error: 'unavailable'`).
++
++## Requirements
++
++### 1. Pure prompt builder (TDD-first) — `lib/ai/assistantPrompt.ts`
++```ts
++import type { SeedBusiness } from '@/lib/seed/types';
++export interface AssistantContext {
++  instruction: string; caption: string; hook?: string; platform?: string; language?: string;
++}
++/** System prompt: on-brand editor persona, brand voice block, and a strict instruction to reply
++ *  conversationally AND, when the user asked for an edit, return the revised caption. Must instruct
++ *  the model to return ONLY JSON: {"reply": string, "caption"?: string}. */
++export function buildAssistantSystemPrompt(brand: SeedBusiness, ctx: AssistantContext): string;
++```
++Reuse the brand-voice shaping already used by transform (you may factor the small `brandVoiceBlock`
++helper out of `app/api/ai/transform/route.ts` into `lib/ai/assistantPrompt.ts` and import it back into
++the route, OR replicate a minimal version — your call; if you refactor the route, keep its behavior
++identical and note it). Test `lib/ai/assistantPrompt.test.ts`: includes the brand name/voice, includes
++the user instruction and current caption, and instructs JSON-only `{reply, caption?}` output.
++
++### 2. Endpoint — `app/api/ai/assistant/route.ts` (mirror `transform/route.ts`)
++`POST` body `{ businessId, instruction, caption, hook?, platform?, language? }`.
++- `requireUser()` → 401 if null.
++- If `!hasTextProvider()` → `NextResponse.json({ error: 'unavailable' })`.
++- Enforce the same budget guards transform uses: `withinBudget`/`recordUsage` (from `lib/ai/client`)
++  and `withinUserDailyBudget`/`recordUserUsage` (from `lib/ai/budget`). If over budget, return the
++  same shape transform returns in that case.
++- Load the brand: `getBusinessBySlug` + `businessRowToApp` (as transform does).
++- Build the system prompt via `buildAssistantSystemPrompt`, call the resolved model
++  (`resolveModel` + `createClient`/`openAIText`), parse the JSON `{reply, caption?}` defensively
++  (strip accidental markdown fences; on parse failure treat the whole output as `reply` with no
++  `caption`). Return `{ reply, caption? }`.
++- Optionally record a `generation_run` like transform does (`startGenerationRun`/`completeGenerationRun`)
++  — nice for the usage/billing task later; keep it best-effort (don't fail the request if it throws).
++
++### 3. Chat component — `components/studio/StudioChat.tsx`
++- Local state only (no new store fields): `messages: { role: 'user' | 'assistant'; text: string; caption?: string }[]`, an input, a sending flag.
++- Reads current draft context from the studio store: `caption`/`captionLive`, `hooks`/`hook`,
++  `preview` (platform), and the active business slug (`biz`). (Read `lib/store/studioStore.ts` for the
++  exact selectors.)
++- On send: POST `/api/ai/assistant` with the instruction + current caption/hook/platform. Append the
++  user message and the assistant's `reply`. If the response includes a `caption`, render an **"Apply
++  to caption"** button on that assistant message that calls `useStudioStore.getState().editCaption(newCaption)`
++  (the same method `CaptionEditor` uses) and toasts "Caption updated".
++- Handle `{ error: 'unavailable' }` and network errors with a friendly inline assistant message; never throw.
++- Style with existing CSS vars / UI primitives to match the studio panels.
++
++### 4. Mount in Create Studio — `app/(app)/create/page.tsx`
++Add the chat as a **toggleable** panel so the existing inputs|canvas|preview layout still works:
++a small "Review with AI" toggle button (in the Canvas header area or as a floating button) that
++shows/hides `StudioChat` as a docked right-hand panel (or an overlay drawer on narrow screens).
++Default collapsed. Do not break the 3-pane responsive layout when collapsed.
++
++## Notes
++- Keep the endpoint isolated; do not change `/api/ai/transform`'s external behavior.
++- Verify in the dev server if possible (with or without a key): panel toggles, a message round-trips
++  or shows the graceful "AI is off" message. Describe what you saw in the report.
++
++## Report
++Write full report to `.superpowers/sdd/task-6-report.md`. Return only: status, commit hash(es),
++one-line test summary, concerns. Commit message ends with `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+diff --git a/.superpowers/sdd/task-6-report.md b/.superpowers/sdd/task-6-report.md
+new file mode 100644
+index 0000000..009166b
+--- /dev/null
++++ b/.superpowers/sdd/task-6-report.md
+@@ -0,0 +1,76 @@
++# Task 6 — Studio "Review with AI" chat rail — Report
++
++## Status: DONE
++
++## Files added / changed
++- `lib/ai/assistantPrompt.ts` — new. Exports `brandVoiceBlock(brand: SeedBusiness)` (refactored
++  out of `app/api/ai/transform/route.ts`, byte-identical logic) and
++  `buildAssistantSystemPrompt(brand, ctx)` — pure, dependency-free prompt builder per the exact
++  signature in the brief.
++- `lib/ai/assistantPrompt.test.ts` — new. 8 tests (TDD-first): brand name/voice included, user
++  instruction + current caption included, hook/platform/language included when provided and
++  omitted when not, JSON-only `{"reply": string, "caption"?: string}` instruction present,
++  `brandVoiceBlock` reused verbatim, and `brandVoiceBlock`'s own tones/keywords/avoid/examples
++  (max 2) behavior.
++- `app/api/ai/assistant/route.ts` — new isolated endpoint. Mirrors
++  `app/api/ai/transform/route.ts`'s shape exactly: `requireUser()` → 401; `hasTextProvider()` +
++  `withinBudget()` + `withinUserDailyBudget()` guard → `{error:'unavailable'}`; loads brand via
++  `getBusinessBySlug` + `businessRowToApp`; resolves model (Anthropic preferred, OpenAI fallback);
++  builds the system prompt via `buildAssistantSystemPrompt`; parses the JSON reply defensively
++  (strips markdown fences; on parse failure or missing `reply`, treats the whole raw output as
++  `reply` with no `caption`); records usage/budget the same way transform does; best-effort
++  `startGenerationRun` / `completeGenerationRun` (route: `'assistant'`) wrapped so failures never
++  break the request. If the resolved `businessId` doesn't match one of the user's businesses,
++  returns `{error:'failed'}` (400) rather than guessing a brand.
++- `lib/ai/types.ts` — added `AssistantRequest` (`businessId, instruction, caption, hook?,
++  platform?, language?`) and `AssistantResponse` (`reply, caption?`), alongside the existing
++  `TransformRequest`/`TransformResponse`/`AiErrorResponse` types.
++- `app/api/ai/transform/route.ts` — refactor only: `brandVoiceBlock` now imported from
++  `lib/ai/assistantPrompt.ts` instead of being defined locally. No behavior change (verified by
++  diff — the removed function body is byte-identical to the new shared one, and the call site is
++  untouched).
++- `components/studio/StudioChat.tsx` — new. Local component state only (`messages`, `input`,
++  `sending`) — no new studio-store fields. Reads `biz`, `captionLive`, `hooks`/`hookIdx`,
++  `preview`, `lang` from `useStudioStore`. On send, POSTs `/api/ai/assistant`, appends the user
++  message immediately and the assistant's reply (with an "Apply to caption" button when a
++  `caption` came back, calling `useStudioStore.getState().editCaption(...)` — the same method
++  `CaptionEditor` uses — and toasting "Caption updated" via `useAppStore`). Handles
++  `{error:'unavailable'}` with "AI is off — add an Anthropic API key to enable chat.", other
++  errors and network failures with a friendly inline assistant bubble; never throws. Styled with
++  the existing CSS vars (`--ink`, `--surface`, `--border`, `--accent`, etc.) to match the other
++  studio panels.
++- `app/(app)/create/page.tsx` — mounts `StudioChat` inside the existing `Drawer` UI primitive
++  (Radix-based, already used elsewhere) as a right-hand overlay, toggled by a floating "Review
++  with AI" button (bottom-right, default collapsed). The 3-pane `inputs | canvas | preview` flex
++  layout is untouched — the drawer/button render via a portal outside that flex row, so collapsed
++  state has zero effect on the existing layout at any viewport width.
++
++## Tests / verification
++- `npm test` → **73 passed (9 files)**, including the 8 new `assistantPrompt.test.ts` cases.
++- `npm run lint` → **0 errors**, 12 pre-existing warnings in untouched files (`VisualCard.tsx`,
++  `lib/db/queries.ts`, `lib/store/studioStore.ts`) — unrelated to this task.
++- `npx tsc --noEmit` → clean, no errors project-wide.
++- Manual dev-server check (`localhost:3000/create`, existing logged-in session, business
++  "NanaCare"): floating "Review with AI" button renders correctly; clicking it opens the Drawer
++  cleanly without disturbing the 3-pane layout; typed a message and sent it (both Enter-to-send
++  and the Send button work). The request round-tripped to `/api/ai/assistant` (200, ~2s) and the
++  UI rendered a friendly inline assistant bubble ("Sorry, I couldn't reply just now — try again.")
++  — no crash, no unhandled exception. Investigated via a temporary debug log (removed before
++  commit): the underlying cause was `Anthropic 400 — "Your credit balance is too low to access
++  the Anthropic API"`, i.e. this environment's Anthropic key has no credit — a pre-existing
++  account/billing condition (same key `transform` already uses), not a defect in the new route.
++  This also exercised the intended "degrade gracefully, never throw" path end-to-end. Did not
++  independently verify the success (`{reply, caption?}`) path or the `{error:'unavailable'}`
++  no-key path live, since flipping env vars/billing wasn't available in this session; both paths
++  are structurally identical to `transform`'s already-proven guards and were covered by
++  `tsc`/lint/unit tests.
++
++## Concerns
++- Live verification only reached the graceful-failure branch (Anthropic billing), not a genuine
++  successful `{reply, caption}` round trip or the `unavailable` (no-key) branch, due to
++  environment/billing constraints outside this task's control. Recommend a follow-up smoke test
++  once the Anthropic account has credit, or with `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` unset to
++  confirm the "AI is off" message.
++- `getBusinessBySlug` returning null on a bad/foreign `businessId` now returns `{error:'failed'}`
++  (400) — a deliberate, minimal choice since `AssistantRequest` (per the brief's exact body shape)
++  carries no `brand` fallback the way `TransformRequest` does.
+diff --git a/app/(app)/create/page.tsx b/app/(app)/create/page.tsx
+index e6aec00..daf5e87 100644
+--- a/app/(app)/create/page.tsx
++++ b/app/(app)/create/page.tsx
+@@ -1,25 +1,62 @@
+ 'use client';
+ 
++import * as React from 'react';
+ import InputsPanel from '@/components/studio/InputsPanel';
+ import Canvas from '@/components/studio/Canvas';
+ import PreviewPanel from '@/components/studio/PreviewPanel';
++import { StudioChat } from '@/components/studio/StudioChat';
++import { Drawer } from '@/components/ui';
+ 
+ /**
+  * Package editor layout: inputs | canvas | preview on desktop;
+- * stacked responsive panes on narrow viewports.
++ * stacked responsive panes on narrow viewports. "Review with AI" is a
++ * toggleable overlay drawer (default collapsed) so it never affects the
++ * 3-pane flex layout above.
+  */
+ export default function CreatePage() {
++  const [chatOpen, setChatOpen] = React.useState(false);
++
+   return (
+     <div className="flex h-full min-h-0 w-full flex-col lg:flex-row overflow-x-auto">
+       <div className="shrink-0 border-b border-[var(--border)] lg:border-b-0 lg:max-w-[300px] lg:overflow-y-auto">
+         <InputsPanel />
+       </div>
+       <div className="min-h-0 min-w-0 flex-1 bg-[var(--bg)] lg:min-w-[430px]">
+         <Canvas />
+       </div>
+       <div className="shrink-0 border-t border-[var(--border)] lg:border-t-0 lg:overflow-y-auto">
+         <PreviewPanel />
+       </div>
++
++      <button
++        type="button"
++        onClick={() => setChatOpen(true)}
++        aria-label="Review with AI"
++        className="fixed bottom-5 right-5 z-40 flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2.5 text-[12.5px] font-semibold text-[var(--bg)] shadow-[var(--shadow-card)] transition-transform duration-150 hover:scale-[1.03]"
++      >
++        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
++          <path d="M8 1.5 L9.6 6.4 L14.5 8 L9.6 9.6 L8 14.5 L6.4 9.6 L1.5 8 L6.4 6.4 Z" />
++        </svg>
++        Review with AI
++      </button>
++
++      <Drawer
++        open={chatOpen}
++        onOpenChange={setChatOpen}
++        title="Review with AI"
++        headerRight={
++          <button
++            type="button"
++            onClick={() => setChatOpen(false)}
++            aria-label="Close"
++            className="rounded-full p-1 text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--border-hairline)] hover:text-[var(--ink)]"
++          >
++            ✕
++          </button>
++        }
++      >
++        <StudioChat />
++      </Drawer>
+     </div>
+   );
+ }
+diff --git a/app/api/ai/assistant/route.ts b/app/api/ai/assistant/route.ts
+new file mode 100644
+index 0000000..c5af9e2
+--- /dev/null
++++ b/app/api/ai/assistant/route.ts
+@@ -0,0 +1,143 @@
++import { NextResponse } from 'next/server';
++import Anthropic from '@anthropic-ai/sdk';
++import type { AiErrorResponse, AssistantRequest, AssistantResponse } from '@/lib/ai/types';
++import { resolveModel, hasAnthropicKey, hasOpenAIKey, hasTextProvider } from '@/lib/ai/models';
++import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
++import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
++import { requireUser } from '@/lib/auth/requireUser';
++import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
++import { buildAssistantSystemPrompt } from '@/lib/ai/assistantPrompt';
++import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
++import { createServiceClient } from '@/lib/db/supabase';
++import { openAIText } from '@/lib/ai/openai';
++
++/** Isolated endpoint for the Studio "Review with AI" chat rail — freeform,
++ *  conversational, and separate from the fixed-kind /api/ai/transform route.
++ *  Mirrors transform/route.ts's auth + budget guards and provider fallback. */
++function parseAssistantPayload(raw: string): { reply?: string; caption?: string } | null {
++  try {
++    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
++    return JSON.parse(cleaned) as { reply?: string; caption?: string };
++  } catch {
++    return null;
++  }
++}
++
++export async function POST(req: Request) {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { supabase, user } = auth;
++  let runId: string | null = null;
++  const started = Date.now();
++
++  try {
++    const body = (await req.json()) as AssistantRequest;
++
++    if (!hasTextProvider() || !withinBudget() || !(await withinUserDailyBudget(supabase, user.id))) {
++      return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
++    }
++
++    const dbBiz = body.businessId ? await getBusinessBySlug(supabase, body.businessId) : null;
++    if (!dbBiz) {
++      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse, { status: 400 });
++    }
++    const brand = businessRowToApp(dbBiz);
++
++    // Prefer Anthropic when available; otherwise OpenAI — same fallback as transform.
++    const resolved = resolveModel(hasAnthropicKey() ? 'Claude Sonnet 4.5' : 'GPT-5.4');
++    const system = buildAssistantSystemPrompt(brand, {
++      instruction: body.instruction,
++      caption: body.caption,
++      hook: body.hook,
++      platform: body.platform,
++      language: body.language,
++    });
++
++    try {
++      runId = await startGenerationRun(createServiceClient(), user.id, {
++        biz: body.businessId,
++        route: 'assistant',
++        model: resolved.modelId,
++        input: {
++          instruction: body.instruction,
++          platform: body.platform,
++          provider: resolved.provider,
++        },
++      });
++    } catch {
++      /* optional */
++    }
++
++    let raw = '';
++    let cost = 0;
++
++    if (resolved.provider === 'openai') {
++      if (!hasOpenAIKey()) {
++        return NextResponse.json({ error: 'unavailable' } satisfies AiErrorResponse);
++      }
++      const result = await openAIText({
++        route: 'assistant',
++        model: resolved.modelId,
++        system,
++        user: body.instruction,
++        maxTokens: 1024,
++      });
++      raw = result.text;
++      cost = result.costUsd;
++    } else {
++      const client = createClient();
++      const response = await client.messages.create({
++        model: resolved.modelId,
++        max_tokens: 1024,
++        system,
++        messages: [{ role: 'user', content: body.instruction }],
++      });
++      cost = recordUsage('assistant', resolved.modelId, response.usage);
++      const textBlock = response.content.find(
++        (block): block is Anthropic.TextBlock => block.type === 'text'
++      );
++      raw = textBlock?.text?.trim() ?? '';
++    }
++
++    await recordUserUsage(supabase, cost, user.id);
++
++    if (!raw) {
++      if (runId) {
++        await completeGenerationRun(createServiceClient(), runId, {
++          status: 'failed',
++          error: 'empty',
++          latencyMs: Date.now() - started,
++        }).catch(() => undefined);
++      }
++      return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
++    }
++
++    const parsed = parseAssistantPayload(raw);
++    const payload: AssistantResponse =
++      parsed && typeof parsed.reply === 'string' && parsed.reply
++        ? { reply: parsed.reply, caption: parsed.caption || undefined }
++        : { reply: raw };
++
++    if (runId) {
++      await completeGenerationRun(createServiceClient(), runId, {
++        status: 'completed',
++        output: payload as unknown as Record<string, unknown>,
++        costUsd: cost,
++        latencyMs: Date.now() - started,
++      }).catch(() => undefined);
++    }
++
++    return NextResponse.json(payload);
++  } catch {
++    if (runId) {
++      await completeGenerationRun(createServiceClient(), runId, {
++        status: 'failed',
++        error: 'failed',
++        latencyMs: Date.now() - started,
++      }).catch(() => undefined);
++    }
++    return NextResponse.json({ error: 'failed' } satisfies AiErrorResponse);
++  }
++}
+diff --git a/app/api/ai/transform/route.ts b/app/api/ai/transform/route.ts
+index 71f5cd3..f7cf578 100644
+--- a/app/api/ai/transform/route.ts
++++ b/app/api/ai/transform/route.ts
+@@ -7,34 +7,21 @@ import {
+   hasOpenAIKey,
+   hasTextProvider,
+ } from '@/lib/ai/models';
+ import { createClient, withinBudget, recordUsage } from '@/lib/ai/client';
+ import { withinUserDailyBudget, recordUserUsage } from '@/lib/ai/budget';
+ import { requireUser } from '@/lib/auth/requireUser';
+ import { getBusinessBySlug, businessRowToApp } from '@/lib/db/queries';
+ import { formatGuidance } from '@/lib/ai/formatRules';
++import { brandVoiceBlock } from '@/lib/ai/assistantPrompt';
+ import { completeGenerationRun, startGenerationRun } from '@/lib/packages/queries';
+ import { createServiceClient } from '@/lib/db/supabase';
+ import { openAIText } from '@/lib/ai/openai';
+ 
+-function brandVoiceBlock(brand: NonNullable<TransformRequest['brand']>): string {
+-  const lines = [`Brand: ${brand.name}.`];
+-  if (brand.style) lines.push(`Voice: ${brand.style}`);
+-  if (brand.tones?.length) lines.push(`Tones: ${brand.tones.join(', ')}`);
+-  if (brand.kw?.length) lines.push(`Favor: ${brand.kw.join(', ')}`);
+-  if (brand.avoid?.length) lines.push(`Never use: ${brand.avoid.join(', ')}`);
+-  const examples = (brand.examples ?? []).filter((e) => e.trim()).slice(0, 2);
+-  if (examples.length) {
+-    lines.push('Voice examples (match rhythm, never copy):');
+-    examples.forEach((ex, i) => lines.push(`--- ${i + 1} ---\n${ex.trim()}`));
+-  }
+-  return lines.join('\n');
+-}
+-
+ function systemInstructionFor(
+   kind: TransformKind,
+   language: string,
+   brand?: TransformRequest['brand'],
+   platform?: string,
+   format?: string
+ ): string {
+   const brandBlock = brand ? `\n\n${brandVoiceBlock(brand)}` : '';
+diff --git a/components/studio/StudioChat.tsx b/components/studio/StudioChat.tsx
+new file mode 100644
+index 0000000..42876fa
+--- /dev/null
++++ b/components/studio/StudioChat.tsx
+@@ -0,0 +1,173 @@
++'use client';
++
++import * as React from 'react';
++import { useStudioStore } from '@/lib/store/studioStore';
++import { useAppStore } from '@/lib/store/appStore';
++import type { AiErrorResponse, AssistantRequest, AssistantResponse } from '@/lib/ai/types';
++import { Button, cn } from '@/components/ui';
++
++interface ChatMessage {
++  role: 'user' | 'assistant';
++  text: string;
++  /** Revised caption offered by the assistant, when it proposed one. */
++  caption?: string;
++}
++
++/**
++ * Collapsible "Review with AI" chat rail for the Create Studio. Local state
++ * only — no new studio-store fields — reads the current draft context from
++ * the store and applies a returned caption via `editCaption` (the same
++ * method CaptionEditor uses).
++ */
++export function StudioChat() {
++  const biz = useStudioStore((s) => s.biz);
++  const caption = useStudioStore((s) => s.captionLive);
++  const hooks = useStudioStore((s) => s.hooks);
++  const hookIdx = useStudioStore((s) => s.hookIdx);
++  const platform = useStudioStore((s) => s.preview);
++  const language = useStudioStore((s) => s.lang);
++  const showToast = useAppStore((s) => s.showToast);
++
++  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
++  const [input, setInput] = React.useState('');
++  const [sending, setSending] = React.useState(false);
++  const listRef = React.useRef<HTMLDivElement>(null);
++
++  React.useEffect(() => {
++    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
++  }, [messages, sending]);
++
++  async function send() {
++    const text = input.trim();
++    if (!text || sending) return;
++
++    if (!biz) {
++      setMessages((m) => [
++        ...m,
++        { role: 'user', text },
++        { role: 'assistant', text: 'Select a business first, then ask me anything about this draft.' },
++      ]);
++      setInput('');
++      return;
++    }
++
++    setMessages((m) => [...m, { role: 'user', text }]);
++    setInput('');
++    setSending(true);
++
++    const req: AssistantRequest = {
++      businessId: biz,
++      instruction: text,
++      caption,
++      hook: hooks[hookIdx],
++      platform,
++      language,
++    };
++
++    try {
++      const res = await fetch('/api/ai/assistant', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify(req),
++      });
++      const data = (await res.json()) as Partial<AssistantResponse & AiErrorResponse>;
++
++      if (!res.ok || data.error) {
++        setMessages((m) => [
++          ...m,
++          {
++            role: 'assistant',
++            text:
++              data.error === 'unavailable'
++                ? 'AI is off — add an Anthropic API key to enable chat.'
++                : "Sorry, I couldn't reply just now — try again.",
++          },
++        ]);
++        return;
++      }
++
++      setMessages((m) => [
++        ...m,
++        { role: 'assistant', text: data.reply || '(no reply)', caption: data.caption },
++      ]);
++    } catch {
++      setMessages((m) => [
++        ...m,
++        { role: 'assistant', text: "Sorry, I couldn't reach the assistant — check your connection and try again." },
++      ]);
++    } finally {
++      setSending(false);
++    }
++  }
++
++  function applyCaption(text: string) {
++    useStudioStore.getState().editCaption(text);
++    showToast('Caption updated');
++  }
++
++  return (
++    <div className="flex h-full min-h-0 flex-col">
++      <div
++        ref={listRef}
++        className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-0.5 py-1"
++      >
++        {messages.length === 0 ? (
++          <div className="mt-6 px-2 text-center text-[12px] leading-[1.5] text-[var(--ink-muted)]">
++            Ask for edits — &ldquo;make hook 2 punchier&rdquo;, &ldquo;tighten the CTA&rdquo;,
++            &ldquo;more playful&rdquo;.
++          </div>
++        ) : (
++          messages.map((m, i) => (
++            <div
++              key={i}
++              className={cn(
++                'max-w-[92%] rounded-[12px] px-3 py-2 text-[12.5px] leading-[1.5]',
++                m.role === 'user'
++                  ? 'self-end bg-[var(--ink)] text-[var(--bg)]'
++                  : 'self-start border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
++              )}
++            >
++              <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
++              {m.caption ? (
++                <button
++                  type="button"
++                  onClick={() => applyCaption(m.caption!)}
++                  className="mt-2 rounded-full border border-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-colors duration-150 hover:bg-[rgba(11,126,133,.08)]"
++                >
++                  Apply to caption
++                </button>
++              ) : null}
++            </div>
++          ))
++        )}
++        {sending ? (
++          <div className="self-start rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[12px] text-[var(--ink-muted)]">
++            Thinking…
++          </div>
++        ) : null}
++      </div>
++      <div className="mt-2 flex items-end gap-2 border-t border-[var(--border-hairline)] pt-2.5">
++        <textarea
++          aria-label="Message"
++          value={input}
++          onChange={(e) => setInput(e.target.value)}
++          onKeyDown={(e) => {
++            if (e.key === 'Enter' && !e.shiftKey) {
++              e.preventDefault();
++              void send();
++            }
++          }}
++          placeholder="Ask for an edit or feedback…"
++          rows={2}
++          className="flex-1 resize-none rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
++          style={{ fontFamily: 'inherit' }}
++        />
++        <Button size="sm" onClick={() => void send()} disabled={sending || !input.trim()}>
++          Send
++        </Button>
++      </div>
++    </div>
++  );
++}
++
++export default StudioChat;
+diff --git a/lib/ai/assistantPrompt.test.ts b/lib/ai/assistantPrompt.test.ts
+new file mode 100644
+index 0000000..b6eb946
+--- /dev/null
++++ b/lib/ai/assistantPrompt.test.ts
+@@ -0,0 +1,129 @@
++import { describe, expect, it } from 'vitest';
++import { brandVoiceBlock, buildAssistantSystemPrompt } from './assistantPrompt';
++import type { AssistantContext } from './assistantPrompt';
++import type { SeedBusiness } from '@/lib/seed/types';
++
++function baseBrand(overrides: Partial<SeedBusiness> = {}): SeedBusiness {
++  return {
++    id: 'vento',
++    name: 'Vento Caffe',
++    short: 'VC',
++    color: '#0b7e85',
++    industry: 'Coffee',
++    site: '',
++    handle: '',
++    caption: '',
++    followers: '',
++    summary: '',
++    mission: '',
++    style: 'Warm, confident, a little playful',
++    colors: [],
++    font: '',
++    tones: ['warm', 'confident'],
++    aud: [],
++    kw: [],
++    avoid: [],
++    ctas: [],
++    tagGroups: [],
++    prompts: [],
++    pillars: [],
++    offers: [],
++    accounts: [],
++    examples: [],
++    ...overrides,
++  };
++}
++
++function baseCtx(overrides: Partial<AssistantContext> = {}): AssistantContext {
++  return {
++    instruction: 'make hook 2 punchier',
++    caption: 'Our new espresso blend just dropped. Try it this week.',
++    ...overrides,
++  };
++}
++
++describe('buildAssistantSystemPrompt', () => {
++  it('includes the brand name and voice', () => {
++    const brand = baseBrand();
++    const prompt = buildAssistantSystemPrompt(brand, baseCtx());
++
++    expect(prompt).toContain('Vento Caffe');
++    expect(prompt).toContain('Warm, confident, a little playful');
++  });
++
++  it('includes the user instruction and current caption', () => {
++    const brand = baseBrand();
++    const ctx = baseCtx({
++      instruction: 'tighten the CTA',
++      caption: 'Come visit us this weekend for a free tasting.',
++    });
++    const prompt = buildAssistantSystemPrompt(brand, ctx);
++
++    expect(prompt).toContain('tighten the CTA');
++    expect(prompt).toContain('Come visit us this weekend for a free tasting.');
++  });
++
++  it('includes hook, platform, and language context when provided', () => {
++    const brand = baseBrand();
++    const ctx = baseCtx({
++      hook: 'Stop scrolling — your morning just got better',
++      platform: 'ig',
++      language: 'EN',
++    });
++    const prompt = buildAssistantSystemPrompt(brand, ctx);
++
++    expect(prompt).toContain('Stop scrolling — your morning just got better');
++    expect(prompt).toContain('ig');
++    expect(prompt).toContain('EN');
++  });
++
++  it('omits hook/platform/language lines when not provided', () => {
++    const brand = baseBrand();
++    const prompt = buildAssistantSystemPrompt(brand, baseCtx());
++
++    expect(prompt).not.toContain('Hook:');
++    expect(prompt).not.toContain('Platform:');
++    expect(prompt).not.toContain('Language:');
++  });
++
++  it('instructs the model to return ONLY JSON with a reply and optional caption', () => {
++    const brand = baseBrand();
++    const prompt = buildAssistantSystemPrompt(brand, baseCtx());
++
++    expect(prompt).toContain('ONLY JSON');
++    expect(prompt).toContain('{"reply": string, "caption"?: string}');
++  });
++
++  it('reuses brandVoiceBlock verbatim for the brand-voice section', () => {
++    const brand = baseBrand({ kw: ['espresso', 'craft'], avoid: ['discount'] });
++    const prompt = buildAssistantSystemPrompt(brand, baseCtx());
++
++    expect(prompt).toContain(brandVoiceBlock(brand));
++  });
++});
++
++describe('brandVoiceBlock', () => {
++  it('includes tones, favored keywords, and words to avoid', () => {
++    const brand = baseBrand({
++      tones: ['bold', 'playful'],
++      kw: ['espresso'],
++      avoid: ['cheap'],
++    });
++    const block = brandVoiceBlock(brand);
++
++    expect(block).toContain('Tones: bold, playful');
++    expect(block).toContain('Favor: espresso');
++    expect(block).toContain('Never use: cheap');
++  });
++
++  it('includes up to two voice examples', () => {
++    const brand = baseBrand({
++      examples: ['Example one text.', 'Example two text.', 'Example three text.'],
++    });
++    const block = brandVoiceBlock(brand);
++
++    expect(block).toContain('Example one text.');
++    expect(block).toContain('Example two text.');
++    expect(block).not.toContain('Example three text.');
++  });
++});
+diff --git a/lib/ai/assistantPrompt.ts b/lib/ai/assistantPrompt.ts
+new file mode 100644
+index 0000000..efdba56
+--- /dev/null
++++ b/lib/ai/assistantPrompt.ts
+@@ -0,0 +1,65 @@
++// Pure prompt builder for the Create Studio "Review with AI" chat rail
++// (StudioChat / app/api/ai/assistant). Kept dependency-free (no fetch, no
++// Supabase) so it's trivially unit-testable — see assistantPrompt.test.ts.
++
++import type { SeedBusiness } from '@/lib/seed/types';
++
++export interface AssistantContext {
++  instruction: string;
++  caption: string;
++  hook?: string;
++  platform?: string;
++  language?: string;
++}
++
++/**
++ * Renders the brand-voice block shared by every AI route that needs to stay
++ * on-brand (transform, assistant, …): name, style, tones, keywords to favor
++ * or avoid, and up to two "match the rhythm, never copy" voice examples.
++ */
++export function brandVoiceBlock(brand: SeedBusiness): string {
++  const lines = [`Brand: ${brand.name}.`];
++  if (brand.style) lines.push(`Voice: ${brand.style}`);
++  if (brand.tones?.length) lines.push(`Tones: ${brand.tones.join(', ')}`);
++  if (brand.kw?.length) lines.push(`Favor: ${brand.kw.join(', ')}`);
++  if (brand.avoid?.length) lines.push(`Never use: ${brand.avoid.join(', ')}`);
++  const examples = (brand.examples ?? []).filter((e) => e.trim()).slice(0, 2);
++  if (examples.length) {
++    lines.push('Voice examples (match rhythm, never copy):');
++    examples.forEach((ex, i) => lines.push(`--- ${i + 1} ---\n${ex.trim()}`));
++  }
++  return lines.join('\n');
++}
++
++/**
++ * System prompt for the studio chat assistant: an on-brand editor persona
++ * grounded in the brand-voice block, the current draft (caption/hook/
++ * platform/language), and the user's freeform instruction — with a strict
++ * instruction to reply conversationally AND, only when the user asked for an
++ * edit, return the revised caption. The model must return ONLY JSON:
++ * {"reply": string, "caption"?: string} — no markdown fences, no commentary.
++ */
++export function buildAssistantSystemPrompt(brand: SeedBusiness, ctx: AssistantContext): string {
++  const parts = [
++    'You are an on-brand content editor and creative partner chatting with the ' +
++      'user inside the ContentOS Create Studio about their current draft. Be ' +
++      'concise, specific, and helpful — like a sharp collaborator, not a form.',
++    brandVoiceBlock(brand),
++    'Current draft:',
++    `Caption:\n${ctx.caption || '(empty)'}`,
++  ];
++  if (ctx.hook) parts.push(`Hook: ${ctx.hook}`);
++  if (ctx.platform) parts.push(`Platform: ${ctx.platform}`);
++  if (ctx.language) parts.push(`Language: ${ctx.language}`);
++  parts.push(`User: ${ctx.instruction}`);
++  parts.push(
++    'Reply conversationally to the user. If — and only if — the user asked for ' +
++      'an edit to the caption, also produce the FULL revised caption text (not a ' +
++      'diff, not just the changed part). Stay in the brand voice above; never ' +
++      'invent facts, offers, or claims not implied by the draft. ' +
++      'Return ONLY JSON — no markdown fences, no commentary — matching exactly ' +
++      'this shape: {"reply": string, "caption"?: string}. Omit "caption" ' +
++      'entirely when no caption edit was requested.'
++  );
++  return parts.join('\n\n');
++}
+diff --git a/lib/ai/types.ts b/lib/ai/types.ts
+index e940d46..2c0636c 100644
+--- a/lib/ai/types.ts
++++ b/lib/ai/types.ts
+@@ -84,16 +84,33 @@ export interface TransformRequest {
+ }
+ 
+ export interface TransformResponse {
+   caption: string;
+   hook?: string;
+   hashtags?: string[];
+ }
+ 
++/** Body for the Studio chat's freeform "Review with AI" endpoint. Isolated
++ *  from TransformRequest — this is conversational, not a fixed-kind edit. */
++export interface AssistantRequest {
++  businessId: string;
++  instruction: string;
++  caption: string;
++  hook?: string;
++  platform?: string;
++  language?: string;
++}
++
++export interface AssistantResponse {
++  reply: string;
++  /** Present only when the user's instruction implied a caption edit. */
++  caption?: string;
++}
++
+ export interface GenerateImageRequest {
+   businessId: string;
+   brand?: SeedBusiness;
+   ratio: string;
+   hook?: string;
+   caption?: string;
+   prompt?: string;
+   format?: string;

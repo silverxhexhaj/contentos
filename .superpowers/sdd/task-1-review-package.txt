@@ -1,0 +1,563 @@
+=== COMMITS ===
+510a2d8 Add Brand Brain: per-business standing instructions + context box
+
+=== STAT ===
+ components/settings/BrandSettingsEditor.tsx | 121 ++++++++++++++++++++++++++++
+ lib/ai/composeBrandPrompt.test.ts           | 101 +++++++++++++++++++++++
+ lib/ai/composeBrandPrompt.ts                |  19 +++++
+ lib/db/queries.ts                           |  16 +++-
+ lib/db/types.ts                             |   4 +
+ lib/seed/types.ts                           |   4 +
+ supabase/migrations/0008_brand_brain.sql    |  12 +++
+ 7 files changed, 274 insertions(+), 3 deletions(-)
+
+=== DIFF ===
+diff --git a/components/settings/BrandSettingsEditor.tsx b/components/settings/BrandSettingsEditor.tsx
+index 7194237..791fb99 100644
+--- a/components/settings/BrandSettingsEditor.tsx
++++ b/components/settings/BrandSettingsEditor.tsx
+@@ -123,20 +123,22 @@ export default function BrandSettingsEditor() {
+         </div>
+       </div>
+ 
+       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, alignItems: 'start' }}>
+         {/* LEFT COLUMN */}
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+           <BrandBasicsCard bizId={setBiz} />
+           <VisualIdentityCard bizId={setBiz} />
+           <ToneOfVoiceCard bizId={setBiz} />
+           <VoiceExamplesCard bizId={setBiz} />
++          <StandingInstructionsCard bizId={setBiz} />
++          <BrandContextCard bizId={setBiz} />
+           <AudienceCard bizId={setBiz} />
+         </div>
+ 
+         {/* RIGHT COLUMN */}
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+           <AiUsesCard name={biz.name} onSuggest={suggestWithAI} suggesting={suggesting} />
+           <ClientApprovalCard bizId={setBiz} />
+           <WorkspaceCard />
+           <PillarsCard bizId={setBiz} />
+           <OffersCard bizId={setBiz} />
+@@ -553,20 +555,139 @@ function VoiceExamplesCard({ bizId }: { bizId: BizId }) {
+           </button>
+         </div>
+       ))}
+       <button onClick={() => updateBusiness(bizId, { examples: [...examples, ''] })} style={addBtn}>
+         + Add example post
+       </button>
+     </Card>
+   );
+ }
+ 
++const MAX_INSTRUCTIONS = 15;
++
++function StandingInstructionsCard({ bizId }: { bizId: BizId }) {
++  const biz = useBusinessStore((s) => s.businesses[bizId]);
++  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
++  if (!biz) return null;
++
++  const instructions = biz.instructions ?? [];
++  const setInstruction = (idx: number, value: string) =>
++    updateBusiness(bizId, {
++      instructions: instructions.map((r, i) => (i === idx ? value : r)),
++    });
++
++  return (
++    <Card>
++      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 6 }}>
++        <Eyebrow>Standing instructions</Eyebrow>
++        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
++          {instructions.length} / {MAX_INSTRUCTIONS} rules
++        </span>
++      </div>
++      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
++        Non-negotiable rules the AI applies to every generation — e.g. &ldquo;post Mon/Wed/Fri
++        only&rdquo;, &ldquo;never use emojis&rdquo;, &ldquo;keep hooks to one line&rdquo;.
++      </div>
++      {instructions.map((rule, idx) => (
++        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
++          <input
++            value={rule}
++            onChange={(e) => setInstruction(idx, e.target.value)}
++            placeholder="e.g. never use emojis"
++            style={{ ...smallInput, flex: 1 }}
++          />
++          <button
++            onClick={() => updateBusiness(bizId, { instructions: instructions.filter((_, i) => i !== idx) })}
++            aria-label={`Remove rule ${idx + 1}`}
++            style={removeBtn}
++          >
++            ×
++          </button>
++        </div>
++      ))}
++      {instructions.length < MAX_INSTRUCTIONS && (
++        <button
++          onClick={() => updateBusiness(bizId, { instructions: [...instructions, ''] })}
++          style={addBtn}
++        >
++          + Add rule
++        </button>
++      )}
++    </Card>
++  );
++}
++
++const MAX_CONTEXT_NOTES = 50000;
++
++function BrandContextCard({ bizId }: { bizId: BizId }) {
++  const biz = useBusinessStore((s) => s.businesses[bizId]);
++  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
++  if (!biz) return null;
++
++  const contextNotes = biz.contextNotes ?? '';
++
++  return (
++    <Card>
++      <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: 6 }}>
++        <Eyebrow>Brand context</Eyebrow>
++        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-geist-mono)', fontSize: 10, color: 'var(--ink-muted)' }}>
++          {contextNotes.length.toLocaleString()} / {MAX_CONTEXT_NOTES.toLocaleString()}
++        </span>
++      </div>
++      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
++        Everything the AI should know about this brand — history, products, quirks, things to
++        avoid. Appended to every generation&apos;s prompt.
++      </div>
++      <AutosaveAreaWithLimit
++        value={contextNotes}
++        maxLength={MAX_CONTEXT_NOTES}
++        onCommit={(next) => updateBusiness(bizId, { contextNotes: next })}
++        rows={8}
++        placeholder="Everything the AI should know about this brand…"
++      />
++    </Card>
++  );
++}
++
++/** Like AutosaveTextarea, but clamps to a max length before committing. */
++function AutosaveAreaWithLimit({
++  value,
++  onCommit,
++  rows,
++  placeholder,
++  maxLength,
++}: {
++  value: string;
++  onCommit: (next: string) => void;
++  rows?: number;
++  placeholder?: string;
++  maxLength: number;
++}) {
++  const [draft, setDraft] = React.useState(value);
++  const [lastValue, setLastValue] = React.useState(value);
++  if (value !== lastValue) {
++    setLastValue(value);
++    setDraft(value);
++  }
++  return (
++    <textarea
++      value={draft}
++      placeholder={placeholder}
++      maxLength={maxLength}
++      onChange={(e) => setDraft(e.target.value)}
++      onBlur={() => draft !== value && onCommit(draft)}
++      rows={rows}
++      style={textFieldStyle()}
++    />
++  );
++}
++
+ function AudienceCard({ bizId }: { bizId: BizId }) {
+   const biz = useBusinessStore((s) => s.businesses[bizId]);
+   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+   const [adding, setAdding] = React.useState(false);
+   const [name, setName] = React.useState('');
+   const [desc, setDesc] = React.useState('');
+ 
+   if (!biz) return null;
+ 
+   function addAudience() {
+diff --git a/lib/ai/composeBrandPrompt.test.ts b/lib/ai/composeBrandPrompt.test.ts
+new file mode 100644
+index 0000000..e7864ee
+--- /dev/null
++++ b/lib/ai/composeBrandPrompt.test.ts
+@@ -0,0 +1,101 @@
++import { describe, expect, it } from 'vitest';
++import { composeBrandPrompt } from './composeBrandPrompt';
++import type { GenerateRequest } from './types';
++import type { SeedBusiness } from '@/lib/seed/types';
++
++function baseBrand(overrides: Partial<SeedBusiness> = {}): SeedBusiness {
++  return {
++    id: 'vento',
++    name: 'Vento Caffe',
++    short: 'VC',
++    color: '#0b7e85',
++    industry: 'Coffee',
++    site: '',
++    handle: '',
++    caption: '',
++    followers: '',
++    summary: '',
++    mission: '',
++    style: '',
++    colors: [],
++    font: '',
++    tones: [],
++    aud: [],
++    kw: [],
++    avoid: [],
++    ctas: [],
++    tagGroups: [],
++    prompts: [],
++    pillars: [],
++    offers: [],
++    accounts: [],
++    examples: [],
++    ...overrides,
++  };
++}
++
++function baseRequest(brand: SeedBusiness): GenerateRequest {
++  return {
++    prompt: 'Write a post about our new espresso blend',
++    businessId: brand.id,
++    brand,
++    format: 'Single post',
++    platforms: ['ig'],
++    tone: 'Brand voice',
++    language: 'EN',
++    ctaStyle: '',
++    length: 'Medium',
++    objective: 'Engagement',
++    audience: 'Brand default',
++    creativity: 50,
++    model: 'default',
++    useProducts: false,
++    usePillars: false,
++    useOffers: false,
++  };
++}
++
++describe('composeBrandPrompt — standing instructions + brand context', () => {
++  it('includes a STANDING RULES section listing every instruction', () => {
++    const brand = baseBrand({
++      instructions: ['never use emojis', 'keep hooks to one line'],
++    });
++    const prompt = composeBrandPrompt(baseRequest(brand));
++
++    expect(prompt).toContain('NON-NEGOTIABLE STANDING RULES');
++    expect(prompt).toContain('STANDING RULES');
++    expect(prompt).toContain('never use emojis');
++    expect(prompt).toContain('keep hooks to one line');
++  });
++
++  it('includes a BRAND CONTEXT section with the context notes verbatim', () => {
++    const brand = baseBrand({
++      contextNotes: 'We only serve wholesale clients.',
++    });
++    const prompt = composeBrandPrompt(baseRequest(brand));
++
++    expect(prompt).toContain('BRAND CONTEXT');
++    expect(prompt).toContain('We only serve wholesale clients.');
++  });
++
++  it('omits both sections when neither field is set', () => {
++    const brand = baseBrand();
++    const prompt = composeBrandPrompt(baseRequest(brand));
++
++    expect(prompt).not.toContain('STANDING RULES');
++    expect(prompt).not.toContain('BRAND CONTEXT');
++  });
++
++  it('caps standing rules at the first 15 non-empty, trimmed entries', () => {
++    const many = Array.from({ length: 20 }, (_, i) => `  rule ${i + 1}  `);
++    const brand = baseBrand({ instructions: many });
++    const prompt = composeBrandPrompt(baseRequest(brand));
++
++    expect(prompt).toContain('rule 1');
++    expect(prompt).toContain('rule 15');
++    expect(prompt).not.toContain('rule 16');
++    expect(prompt).not.toContain('rule 20');
++    // Trimmed, not raw with surrounding whitespace
++    expect(prompt).not.toContain('  rule 1  ');
++  });
++});
+diff --git a/lib/ai/composeBrandPrompt.ts b/lib/ai/composeBrandPrompt.ts
+index 5386d50..9262b63 100644
+--- a/lib/ai/composeBrandPrompt.ts
++++ b/lib/ai/composeBrandPrompt.ts
+@@ -140,20 +140,32 @@ export function composeBrandPrompt(req: GenerateRequest): string {
+   if (!biz) {
+     throw new Error('Brand context is required to generate content.');
+   }
+ 
+   const lines: string[] = [];
+ 
+   lines.push(
+     'You are the on-brand content generator inside ContentOS. Produce a complete content package — not a generic caption.'
+   );
+ 
++  const instructions = (biz.instructions ?? [])
++    .map((r) => r.trim())
++    .filter((r) => r.length > 0)
++    .slice(0, 15);
++  if (instructions.length) {
++    lines.push('');
++    lines.push(
++      'NON-NEGOTIABLE STANDING RULES (the brand set these — follow every one, on every generation):'
++    );
++    for (const rule of instructions) lines.push(`- ${rule}`);
++  }
++
+   lines.push('');
+   lines.push('BRAND IDENTITY:');
+   lines.push(`- Name: ${biz.name}`);
+   lines.push(`- Industry: ${biz.industry}`);
+   if (biz.mission) lines.push(`- Mission / positioning: ${biz.mission}`);
+   if (biz.summary) lines.push(`- Summary: ${biz.summary}`);
+ 
+   if (biz.style || biz.tones?.length || biz.kw?.length || biz.avoid?.length) {
+     lines.push('');
+     lines.push('VOICE:');
+@@ -169,20 +181,27 @@ export function composeBrandPrompt(req: GenerateRequest): string {
+     lines.push(
+       'VOICE EXAMPLES — real posts this brand loved. Study their rhythm, sentence length, formatting, emoji use and energy, then write NEW content that sounds like the same person wrote it. Never copy phrases or reuse their topics:'
+     );
+     examples.forEach((ex, i) => {
+       lines.push(`--- Example ${i + 1} ---`);
+       lines.push(ex.trim());
+     });
+     lines.push('--- End of examples ---');
+   }
+ 
++  const contextNotes = biz.contextNotes?.trim();
++  if (contextNotes) {
++    lines.push('');
++    lines.push('BRAND CONTEXT (everything the brand told us about themselves):');
++    lines.push(contextNotes);
++  }
++
+   lines.push('');
+   lines.push('AUDIENCE:');
+   if (req.audience && req.audience !== 'Brand default' && req.audience.trim()) {
+     lines.push(`- Write specifically for: ${req.audience}`);
+   } else if (biz.aud?.length) {
+     for (const a of biz.aud) lines.push(`- ${a.n}: ${a.d}`);
+   } else {
+     lines.push('- General audience for this brand.');
+   }
+ 
+diff --git a/lib/db/queries.ts b/lib/db/queries.ts
+index 0a0cacd..14046d3 100644
+--- a/lib/db/queries.ts
++++ b/lib/db/queries.ts
+@@ -60,20 +60,22 @@ interface BusinessRow {
+   audiences: { name: string; description: string }[];
+   hashtag_groups: HashtagGroup[];
+   pillars: Pillar[];
+   offers: Offer[];
+   default_prompts: string[];
+   accounts: Account[];
+   example_posts: string[];
+   share_token: string | null;
+   logo_url: string | null;
+   visual_kit: Record<string, unknown>;
++  instructions: string[];
++  context_notes: string | null;
+   created_at: string;
+   updated_at: string;
+ }
+ 
+ interface PostRow {
+   id: string;
+   user_id: string;
+   biz: string;
+   pl: string | null;
+   type: string | null;
+@@ -151,20 +153,22 @@ function mapBusiness(row: BusinessRow): DbBusiness {
+     audiences: row.audiences ?? [],
+     hashtagGroups: row.hashtag_groups ?? [],
+     pillars: row.pillars ?? [],
+     offers: row.offers ?? [],
+     defaultPrompts: row.default_prompts ?? [],
+     accounts: row.accounts ?? [],
+     examplePosts: row.example_posts ?? [],
+     shareToken: row.share_token,
+     logoUrl: row.logo_url,
+     visualKit: row.visual_kit ?? {},
++    instructions: row.instructions ?? [],
++    contextNotes: row.context_notes,
+     createdAt: row.created_at,
+     updatedAt: row.updated_at,
+   };
+ }
+ 
+ function mapPost(row: PostRow): DbPost {
+   return {
+     id: row.id,
+     userId: row.user_id,
+     biz: row.biz,
+@@ -259,20 +263,22 @@ export function businessRowToApp(row: DbBusiness): SeedBusiness {
+     offers: row.offers.map((o): SeedOffer => ({ n: o.name, d: o.description, s: o.status })),
+     accounts: row.accounts.map((a): SeedAccount => ({
+       pl: a.platform as PlatformId,
+       h: a.handle,
+       f: a.followers,
+     })),
+     examples: row.examplePosts,
+     shareToken: row.shareToken ?? undefined,
+     logoUrl: row.logoUrl ?? undefined,
+     visualKit: (row.visualKit as SeedBusiness['visualKit']) ?? undefined,
++    instructions: row.instructions ?? [],
++    contextNotes: row.contextNotes ?? undefined,
+   };
+ }
+ 
+ /** The app's `SeedBusiness` shape -> a row suitable for insert/upsert into `business`. */
+ export function appBusinessToRow(
+   biz: SeedBusiness,
+   userId: string
+ ): Omit<BusinessRow, "id" | "created_at" | "updated_at"> {
+   return {
+     user_id: userId,
+@@ -300,20 +306,22 @@ export function appBusinessToRow(
+     default_prompts: biz.prompts,
+     accounts: biz.accounts.map((a) => ({
+       platform: a.pl as Account["platform"],
+       handle: a.h,
+       followers: a.f,
+     })),
+     example_posts: biz.examples ?? [],
+     share_token: biz.shareToken ?? null,
+     logo_url: biz.logoUrl ?? null,
+     visual_kit: biz.visualKit ?? {},
++    instructions: biz.instructions ?? [],
++    context_notes: biz.contextNotes ?? null,
+   };
+ }
+ 
+ /** `DbPost` -> the app's `SeedPost` shape. */
+ export function postRowToApp(row: DbPost): SeedPost {
+   return {
+     id: row.id,
+     biz: row.biz as BizId,
+     pl: (row.pl ?? "ig") as PlatformId,
+     type: row.type ?? "Post",
+@@ -544,32 +552,34 @@ export async function upsertBusiness(
+   business: SeedBusiness,
+   userId: string
+ ): Promise<DbBusiness> {
+   const row = appBusinessToRow(business, userId);
+   let { data, error } = await client
+     .from("business")
+     .upsert(row, { onConflict: "user_id,slug" })
+     .select("*")
+     .single();
+ 
+-  // Pre-0005 schema: retry without the new columns so existing brand-settings
+-  // saves keep working (voice examples / review link won't persist until the
+-  // migration is applied).
++  // Pre-0005/0008 schema: retry without the new columns so existing brand-settings
++  // saves keep working (voice examples / review link / standing instructions /
++  // brand context won't persist until the relevant migration is applied).
+   if (isMissingColumnError(error)) {
+     console.warn(
+       "Supabase migration pending — saving business without newer brand columns."
+     );
+     const {
+       example_posts: _examples,
+       share_token: _token,
+       logo_url: _logo,
+       visual_kit: _kit,
++      instructions: _instructions,
++      context_notes: _contextNotes,
+       ...legacyRow
+     } = row;
+     ({ data, error } = await client
+       .from("business")
+       .upsert(legacyRow, { onConflict: "user_id,slug" })
+       .select("*")
+       .single());
+   }
+ 
+   if (error) throw error;
+diff --git a/lib/db/types.ts b/lib/db/types.ts
+index 87527ec..0db8b95 100644
+--- a/lib/db/types.ts
++++ b/lib/db/types.ts
+@@ -108,20 +108,24 @@ export interface DbBusiness {
+   pillars: Pillar[];
+   offers: Offer[];
+   defaultPrompts: string[];
+   accounts: Account[];
+   /** "Best posts" voice examples, injected as few-shot into generations. */
+   examplePosts: string[];
+   /** Public token for the client review link; null until approval is enabled. */
+   shareToken: string | null;
+   logoUrl: string | null;
+   visualKit: Record<string, unknown>;
++  /** Standing rules applied to EVERY generation. */
++  instructions: string[];
++  /** Free-text "everything the AI should know about this brand". */
++  contextNotes: string | null;
+ 
+   createdAt: string;
+   updatedAt: string;
+ }
+ 
+ // ---------------------------------------------------------------------------
+ // post
+ // ---------------------------------------------------------------------------
+ 
+ export interface DbPost {
+diff --git a/lib/seed/types.ts b/lib/seed/types.ts
+index 724826f..458d90f 100644
+--- a/lib/seed/types.ts
++++ b/lib/seed/types.ts
+@@ -195,20 +195,24 @@ export interface SeedBrandSettings {
+   /**
+    * "Best posts" bank — real posts (pasted by the user) that nailed the brand
+    * voice. Injected as few-shot examples into every generation.
+    */
+   examples: string[];
+   /**
+    * Public token for the client review link (/review/<token>). Absent until
+    * the user enables client approval for this business.
+    */
+   shareToken?: string;
++  /** Standing rules applied to EVERY generation. One line each, max 15. */
++  instructions?: string[];
++  /** Free-text "everything the AI should know about this brand", max 50000 chars. */
++  contextNotes?: string;
+   /** Brand logo public URL for visual grounding. */
+   logoUrl?: string;
+   /** Visual production kit. */
+   visualKit?: {
+     photographyStyle?: string;
+     artDirection?: string;
+     bannedPatterns?: string[];
+     referenceMediaIds?: string[];
+   };
+ }
+diff --git a/supabase/migrations/0008_brand_brain.sql b/supabase/migrations/0008_brand_brain.sql
+new file mode 100644
+index 0000000..8f236f1
+--- /dev/null
++++ b/supabase/migrations/0008_brand_brain.sql
+@@ -0,0 +1,12 @@
++-- ContentOS — Brand Brain: standing instructions + brand context box
++-- Applies via Supabase SQL editor or `supabase db push`.
++-- Idempotent: safe to re-run.
++
++-- Standing rules applied to EVERY generation (e.g. "post Mon/Wed/Fri only").
++alter table business
++  add column if not exists instructions text[] not null default '{}';
++
++-- Free-text "everything the AI should know about this brand", appended to
++-- every generation's system prompt.
++alter table business
++  add column if not exists context_notes text;

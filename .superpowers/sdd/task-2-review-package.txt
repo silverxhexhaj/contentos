@@ -1,0 +1,1043 @@
+=== COMMITS ===
+bc1f2c1 Add calendar posting slots + "Add to queue"
+
+=== STAT ===
+ .superpowers/sdd/task-2-brief.md            | 63 +++++++++++++++++++++
+ .superpowers/sdd/task-2-report.md           | 82 ++++++++++++++++++++++++++++
+ app/(app)/calendar/page.tsx                 | 60 ++++++++++++++++++--
+ components/calendar/UnscheduledSidebar.tsx  | 27 ++++++++-
+ components/calendar/WeekView.tsx            | 62 ++++++++++++++++-----
+ components/settings/BrandSettingsEditor.tsx | 41 ++++++++++++++
+ lib/db/queries.ts                           | 12 +++-
+ lib/db/types.ts                             |  2 +
+ lib/posts/dates.ts                          |  9 +++
+ lib/posts/slots.test.ts                     | 85 +++++++++++++++++++++++++++++
+ lib/posts/slots.ts                          | 53 ++++++++++++++++++
+ lib/seed/types.ts                           |  2 +
+ supabase/migrations/0009_posting_slots.sql  |  8 +++
+ 13 files changed, 484 insertions(+), 22 deletions(-)
+
+=== DIFF ===
+diff --git a/.superpowers/sdd/task-2-brief.md b/.superpowers/sdd/task-2-brief.md
+new file mode 100644
+index 0000000..abc1125
+--- /dev/null
++++ b/.superpowers/sdd/task-2-brief.md
+@@ -0,0 +1,63 @@
++# Task 2 — Calendar posting slots + "Add to queue"
++
++Steal a competitor ("Stanley") mechanic: **recurring posting slots**. Each business defines preferred
++posting times (e.g. 08:00, 12:00, 17:00). The week calendar shows the empty ones as clickable
++"Open" slots, and an **"Add to queue"** action drops an unscheduled draft into the *next open slot*
++(scanning forward day by day), setting it to scheduled at that day+time.
++
++## Global constraints (same as all tasks)
++1. **Modified Next.js** — read `node_modules/next/dist/docs/` before editing any route/page/server
++   component; heed deprecation notices (`AGENTS.md`). Calendar page/components are client components.
++2. `npm test` and `npm run lint` must pass; typecheck changed files. Include output in report.
++3. Clean tree on branch `feature/stanley-adoption`; commit only this task's files.
++4. **Reuse the existing brand field-flow pattern.** The just-merged Task 1 added `instructions` /
++   `context_notes` across `lib/seed/types.ts`, `supabase/migrations/0008_brand_brain.sql`, and the
++   5 mapping spots in `lib/db/queries.ts` (row type, row→intermediate, intermediate→app, app→row,
++   graceful-degradation fallback). Copy that pattern exactly for the new `postingSlots` field. Read
++   commit `510a2d8` (`git show 510a2d8`) to see it.
++
++## Requirements
++
++### 1. Brand field `postingSlots` (per business)
++- `lib/seed/types.ts` → `SeedBrandSettings`: `/** Preferred posting times, "HH:MM" 24h, sorted. */ postingSlots?: string[];`
++- Migration `supabase/migrations/0009_posting_slots.sql` (idempotent, 0008 style):
++  `alter table business add column if not exists posting_slots text[] not null default '{}';`
++- `lib/db/queries.ts`: add `postingSlots` / `posting_slots` at all 5 mapping layers (mirror `instructions`).
++
++### 2. Pure slot logic + tests — `lib/posts/slots.ts` (build this first, TDD)
++Date keys are `YYYYMMDD` numbers; use the helpers in `lib/posts/dates.ts` (`dateFromKey`,
++`dateKeyFromDate`, `addDays`, `dateKeyFromDate(dateFromKey(...))` to normalize). Times are `"HH:MM"`.
++```ts
++export const SLOT_DEFAULTS = ['08:00', '12:00', '17:00']; // used when a business has none configured
++export function effectiveSlots(configured?: string[]): string[]; // sorted, de-duped, valid HH:MM; falls back to SLOT_DEFAULTS when empty
++export function openSlotsForDay(slots: string[], occupiedTimes: Set<string>): string[]; // slot times with no post
++export function nextOpenSlot(
++  slots: string[],
++  occupiedByDay: Map<number, Set<string>>, // dateKey -> set of "HH:MM" already taken
++  fromDateKey: number,
++  horizonDays = 30,
++): { day: number; time: string } | null; // first (day,time) open, scanning fromDateKey forward; null if none within horizon
++```
++`nextOpenSlot` iterates day = fromDateKey .. +horizonDays, and within each day the sorted slots, returning the first not in `occupiedByDay.get(day)`.
++Write `lib/posts/slots.test.ts` covering: falls back to defaults when empty; sorts/dedupes; skips occupied slots and rolls to the next day; returns the earliest slot on `fromDateKey` when free; returns null when every slot is occupied through the horizon; `openSlotsForDay` filters occupied.
++
++### 3. WeekView open slots — `components/calendar/WeekView.tsx` + `app/(app)/calendar/page.tsx`
++- Pass the active business's `effectiveSlots(brand.postingSlots)` into `WeekView`.
++- In each `DayColumn`, after the posts, render the day's **open slots** (`openSlotsForDay(slots, occupiedTimesForThatDay)`) as dashed "Open" chips labeled like `8:00 AM · Open` (format the 24h time to 12h am/pm — add a small `formatSlotLabel` helper in `lib/posts/dates.ts` or `slots.ts`). Style them like the existing `Best:` dashed chip already in `WeekView.tsx`. Reuse, don't reinvent the visual.
++- Clicking an open slot calls a new `onSlotClick(dateKey, time)` prop → in the page, seed a new draft for that day/time: call the existing `newPost(dateKey)` flow and show a toast including the time (keep it consistent with current behavior; do not build a new composer). Occupied times = the times of posts already in `postsByDay` for that day.
++- The existing `best`/`Best:` chip behavior stays untouched.
++
++### 4. "Add to queue" on unscheduled drafts — `components/calendar/UnscheduledSidebar.tsx` + page
++- Add an **"Add to queue"** button to each unscheduled draft card (small, reuses existing button styles in that file). It calls an `onQueue(postId)` prop.
++- In `app/(app)/calendar/page.tsx`, implement `queuePost(postId)`:
++  - Build `occupiedByDay` from the active business's on-calendar posts (`ON_CAL` statuses): map each post's normalized dateKey → set of its `time`.
++  - `slot = nextOpenSlot(effectiveSlots(brand.postingSlots), occupiedByDay, dateKeyFromDate(new Date()))`.
++  - If `slot`: `await updatePost(postId, { day: slot.day, time: slot.time, status: 'scheduled' })`; toast `Queued for <formatDateLabel(slot.day)> at <formatSlotLabel(slot.time)>`; switch to week view on that week (like `approvePlan` does).
++  - If no slot: toast `No open slots in the next 30 days — add posting times in Brand Settings`.
++
++### 5. Slots editor — `components/settings/BrandSettingsEditor.tsx`
++Add a "Posting schedule" card: an editable list of `HH:MM` time inputs (`<input type="time">`), add/remove, that persists to `business.postingSlots` via the same `updateBusiness(bizId, { postingSlots })` path the other fields use. Show a hint: "Empty = default 8:00 / 12:00 / 17:00." Reuse the array-editor styling already in the file.
++
++## Report
++Write full report to `.superpowers/sdd/task-2-report.md`. Return only: status, commit hash(es),
++one-line test summary, concerns. Commit message ends with `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+diff --git a/.superpowers/sdd/task-2-report.md b/.superpowers/sdd/task-2-report.md
+new file mode 100644
+index 0000000..914aeea
+--- /dev/null
++++ b/.superpowers/sdd/task-2-report.md
+@@ -0,0 +1,82 @@
++# Task 2 — Calendar posting slots + "Add to queue"
++
++## Status
++DONE
++
++## Summary
++Implemented per-business posting slots end to end:
++
++1. **`postingSlots` brand field** — mirrored the `instructions`/`context_notes` pattern from
++   `510a2d8` exactly:
++   - `lib/seed/types.ts` — `SeedBrandSettings.postingSlots?: string[]`
++   - `supabase/migrations/0009_posting_slots.sql` — idempotent `alter table business add column
++     if not exists posting_slots text[] not null default '{}'`
++   - `lib/db/types.ts` — `DbBusiness.postingSlots: string[]`
++   - `lib/db/queries.ts` — all 5 mapping layers: `BusinessRow.posting_slots`, `mapBusiness`,
++     `businessRowToApp`, `appBusinessToRow`, and the pre-migration graceful-degradation
++     destructure in `upsertBusiness` (`posting_slots: _postingSlots`).
++
++2. **Pure slot logic (TDD)** — `lib/posts/slots.ts` + `lib/posts/slots.test.ts` (12 tests,
++   written and run red before implementation, then green). Implements `SLOT_DEFAULTS`,
++   `effectiveSlots`, `openSlotsForDay`, `nextOpenSlot` per the brief's exact signatures.
++   `formatSlotLabel` (24h → 12h am/pm) added to `lib/posts/dates.ts` alongside the other
++   `format*` helpers.
++
++3. **WeekView open slots** — `components/calendar/WeekView.tsx` now takes `slots` and
++   `onSlotClick(dateKey, time)` props; each `DayColumn` renders `openSlotsForDay(slots,
++   occupiedTimes)` as dashed "8:00 AM · Open" chip buttons below the day's posts, styled to
++   match the existing `Best:` dashed chip. `app/(app)/calendar/page.tsx` computes
++   `effectiveSlots(activeBusiness?.postingSlots)` and wires `onSlotClick` to the existing
++   `newPost(dateKey)` flow (extended with an optional `time` arg so the toast reads "New post
++   for Jul 24 at 8:00 AM…" without a new composer).
++
++4. **"Add to queue"** — `components/calendar/UnscheduledSidebar.tsx` adds a small dashed
++   "Add to queue" button under each draft card, calling a new `onQueue(postId)` prop.
++   `app/(app)/calendar/page.tsx` implements `queuePost(postId)`: builds `occupiedByDay` from
++   the active business's `ON_CAL`-status posts, calls `nextOpenSlot(effectiveSlots(...),
++   occupiedByDay, dateKeyFromDate(new Date()))`, and either `updatePost(postId, { day, time,
++   status: 'scheduled' })` + toast + switch to week view on that week, or a "No open slots…"
++   toast when the 30-day horizon is exhausted.
++
++5. **Slots editor** — `components/settings/BrandSettingsEditor.tsx` adds a `PostingScheduleCard`
++   (placed after the Brand Context card) with `<input type="time">` rows, add/remove using the
++   file's existing `smallInput`/`addBtn`/`removeBtn` styles, persisting via
++   `updateBusiness(bizId, { postingSlots })` — same autosave path as every other field in that
++   file. Hint text: "Empty = default 8:00 / 12:00 / 17:00."
++
++## Files changed
++- `lib/posts/slots.ts` (new)
++- `lib/posts/slots.test.ts` (new)
++- `supabase/migrations/0009_posting_slots.sql` (new)
++- `lib/posts/dates.ts`
++- `lib/seed/types.ts`
++- `lib/db/types.ts`
++- `lib/db/queries.ts`
++- `components/calendar/WeekView.tsx`
++- `components/calendar/UnscheduledSidebar.tsx`
++- `app/(app)/calendar/page.tsx`
++- `components/settings/BrandSettingsEditor.tsx`
++
++## Verification
++- `npm test` — 5 test files, 33 tests, all passed (12 new in `lib/posts/slots.test.ts`,
++  covering: falls back to defaults on empty/undefined, sorts+dedupes, drops invalid HH:MM,
++  `openSlotsForDay` filters occupied, `nextOpenSlot` returns earliest free slot on the start
++  day, skips occupied slots same-day, rolls to next day, rolls across multiple fully-booked
++  days, returns null past the horizon, returns null with no slots configured).
++- `npm run lint` — 0 errors, 12 warnings (all pre-existing `no-unused-vars` style, same
++  underscore-prefixed destructure pattern as the existing `_examples`/`_token`/etc.; 2 are
++  unrelated pre-existing warnings in `VisualCard.tsx` / `studioStore.ts` untouched by this task).
++- `npx tsc --noEmit -p .` — clean, no errors.
++
++## Concerns
++- Migration `0009_posting_slots.sql` still needs to be applied in Supabase (same as the
++  pending `0005`/`0008` migrations noted in memory) — until then, `upsertBusiness`'s
++  pre-migration fallback silently drops `posting_slots` on save, matching existing behavior
++  for `instructions`/`context_notes`.
++- No test coverage was added for the React components (WeekView/UnscheduledSidebar/
++  BrandSettingsEditor) — none existed for their siblings either (e.g. no existing test for
++  `Best:` chip or `StandingInstructionsCard`), so this follows repo convention of testing only
++  the pure `lib/` logic.
++- Did not run the app in a browser to visually confirm the new chips/buttons; relied on
++  matching existing style patterns exactly (dashed border chip styling copied from the `Best:`
++  chip; button styling copied from the sidebar's existing "+ Create new draft" button).
+diff --git a/app/(app)/calendar/page.tsx b/app/(app)/calendar/page.tsx
+index ffa8747..5299200 100644
+--- a/app/(app)/calendar/page.tsx
++++ b/app/(app)/calendar/page.tsx
+@@ -8,33 +8,35 @@ import {
+   useSensor,
+   useSensors,
+   pointerWithin,
+   type DragEndEvent,
+ } from '@dnd-kit/core';
+ import { usePostsStore } from '@/lib/store/postsStore';
+ import { useUiStore } from '@/lib/store/uiStore';
+ import { useStudioStore } from '@/lib/store/studioStore';
+ import { useAppStore } from '@/lib/store/appStore';
+ import { useBusinessStore } from '@/lib/store/businessStore';
+-import { useActiveBusinessId, useScopedPosts } from '@/lib/store/tenancy';
++import { useActiveBusiness, useActiveBusinessId, useScopedPosts } from '@/lib/store/tenancy';
+ import { decoratePost, type DecoratedPost } from '@/lib/posts/decorate';
+ import {
+   addDays,
+   dateFromKey,
+   dateKeyFromDate,
+   formatDateLabel,
+   formatMonthLabel,
++  formatSlotLabel,
+   formatWeekRangeLabel,
+   parseDateKey,
+   sameYearMonth,
+   startOfWeekMonday,
+ } from '@/lib/posts/dates';
++import { effectiveSlots, nextOpenSlot } from '@/lib/posts/slots';
+ import type { PlatformId, SeedPost, StatusId } from '@/lib/seed/types';
+ import type { PlannedPost, PlanWeekResponse } from '@/app/api/ai/plan-week/route';
+ import CalendarHeader, { type CalView } from '@/components/calendar/CalendarHeader';
+ import FilterRow from '@/components/calendar/FilterRow';
+ import MonthGrid from '@/components/calendar/MonthGrid';
+ import WeekView from '@/components/calendar/WeekView';
+ import UnscheduledSidebar from '@/components/calendar/UnscheduledSidebar';
+ import PlanWeekPreview, {
+   type PreviewPost,
+ } from '@/components/calendar/PlanWeekPreview';
+@@ -49,23 +51,28 @@ function shiftMonth(year: number, month: number, delta: number): { year: number;
+ 
+ export default function CalendarPage() {
+   const router = useRouter();
+   const posts = useScopedPosts();
+   const allPosts = usePostsStore((s) => s.posts);
+   const updatePost = usePostsStore((s) => s.updatePost);
+   const openDrawer = useUiStore((s) => s.openDrawer);
+   const loadStudio = useStudioStore((s) => s.loadStudio);
+   const showToast = useAppStore((s) => s.showToast);
+   const activeBusinessId = useActiveBusinessId();
++  const activeBusiness = useActiveBusiness();
+   const brandName = useBusinessStore((s) =>
+     activeBusinessId ? s.businesses[activeBusinessId]?.name || 'Brand' : 'Brand'
+   );
++  const slots = useMemo(
++    () => effectiveSlots(activeBusiness?.postingSlots),
++    [activeBusiness?.postingSlots]
++  );
+ 
+   const now = new Date();
+   const [view, setView] = useState<CalView>('month');
+   const [cursor, setCursor] = useState(() => ({
+     year: now.getFullYear(),
+     month: now.getMonth() + 1,
+   }));
+   const [weekStart, setWeekStart] = useState(() => startOfWeekMonday(now));
+   const [calPlats, setCalPlats] = useState<Set<PlatformId>>(new Set());
+   const [best, setBest] = useState(false);
+@@ -137,30 +144,68 @@ export default function CalendarPage() {
+   const goPrev = () => {
+     if (view === 'month') setCursor((c) => shiftMonth(c.year, c.month, -1));
+     else setWeekStart((w) => addDays(w, -7));
+   };
+ 
+   const goNext = () => {
+     if (view === 'month') setCursor((c) => shiftMonth(c.year, c.month, 1));
+     else setWeekStart((w) => addDays(w, 7));
+   };
+ 
+-  const newPost = (dateKey?: number) => {
++  const newPost = (dateKey?: number, time?: string) => {
+     if (!activeBusinessId) {
+       showToast('Create a business first');
+       return;
+     }
+     loadStudio({ biz: activeBusinessId });
+-    if (dateKey) showToast(`New post for ${formatDateLabel(dateKey)} — describe it and generate`);
++    if (dateKey) {
++      const when = time ? `${formatDateLabel(dateKey)} at ${formatSlotLabel(time)}` : formatDateLabel(dateKey);
++      showToast(`New post for ${when} — describe it and generate`);
++    }
+     router.push('/create');
+   };
+ 
++  const onSlotClick = (dateKey: number, time: string) => newPost(dateKey, time);
++
++  const queuePost = async (postId: string) => {
++    if (!activeBusinessId || !activeBusiness) {
++      showToast('Select a business first');
++      return;
++    }
++
++    const occupiedByDay = new Map<number, Set<string>>();
++    for (const p of posts) {
++      if (!ON_CAL.includes(p.status)) continue;
++      const key = dateKeyFromDate(dateFromKey(p.day));
++      const set = occupiedByDay.get(key) ?? new Set<string>();
++      set.add(p.time);
++      occupiedByDay.set(key, set);
++    }
++
++    const slot = nextOpenSlot(slots, occupiedByDay, dateKeyFromDate(new Date()));
++    if (!slot) {
++      showToast('No open slots in the next 30 days — add posting times in Brand Settings');
++      return;
++    }
++
++    try {
++      await updatePost(postId, { day: slot.day, time: slot.time, status: 'scheduled' });
++      showToast(`Queued for ${formatDateLabel(slot.day)} at ${formatSlotLabel(slot.time)}`);
++      const slotDate = dateFromKey(slot.day);
++      setWeekStart(startOfWeekMonday(slotDate));
++      setCursor({ year: slotDate.getFullYear(), month: slotDate.getMonth() + 1 });
++      setView('week');
++    } catch {
++      showToast('Could not queue this post — try again');
++    }
++  };
++
+   const planWeek = async () => {
+     if (planning) return;
+     const targetBiz = activeBusinessId;
+     if (!targetBiz) {
+       showToast('Select a business first');
+       return;
+     }
+     const brand = useBusinessStore.getState().businesses[targetBiz];
+     if (!brand) {
+       showToast('Business not found');
+@@ -328,25 +373,32 @@ export default function CalendarPage() {
+                 month={cursor.month}
+                 postsByDay={onCalByDay}
+                 onOpenPost={openDrawer}
+                 onEmptyClick={newPost}
+               />
+             ) : (
+               <WeekView
+                 weekStart={weekStart}
+                 postsByDay={weekByDay}
+                 best={best}
++                slots={slots}
+                 onOpenPost={openDrawer}
++                onSlotClick={onSlotClick}
+               />
+             )}
+           </div>
+-          <UnscheduledSidebar posts={unsched} onOpenPost={openDrawer} onNewDraft={() => newPost()} />
++          <UnscheduledSidebar
++            posts={unsched}
++            onOpenPost={openDrawer}
++            onNewDraft={() => newPost()}
++            onQueue={(id) => void queuePost(id)}
++          />
+         </div>
+       </DndContext>
+ 
+       {planPreview ? (
+         <PlanWeekPreview
+           posts={planPreview}
+           brandName={brandName}
+           busy={approvingPlan}
+           onChange={setPlanPreview}
+           onCancel={() => setPlanPreview(null)}
+diff --git a/components/calendar/UnscheduledSidebar.tsx b/components/calendar/UnscheduledSidebar.tsx
+index 435777a..7ee36b6 100644
+--- a/components/calendar/UnscheduledSidebar.tsx
++++ b/components/calendar/UnscheduledSidebar.tsx
+@@ -1,23 +1,25 @@
+ 'use client';
+ 
+ import type { DecoratedPost } from '@/lib/posts/decorate';
+ import PostCard from './PostCard';
+ 
+ export function UnscheduledSidebar({
+   posts,
+   onOpenPost,
+   onNewDraft,
++  onQueue,
+ }: {
+   posts: DecoratedPost[];
+   onOpenPost: (id: string) => void;
+   onNewDraft: () => void;
++  onQueue: (id: string) => void;
+ }) {
+   return (
+     <div
+       style={{
+         width: 246,
+         flexShrink: 0,
+         display: 'flex',
+         flexDirection: 'column',
+         background: 'var(--surface)',
+         borderLeft: '1px solid var(--border-strong)',
+@@ -43,21 +45,44 @@ export function UnscheduledSidebar({
+           flexDirection: 'column',
+           gap: 8,
+         }}
+       >
+         {posts.length === 0 ? (
+           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '8px 2px' }}>
+             Nothing waiting — you&rsquo;re all scheduled.
+           </div>
+         ) : (
+           posts.map((p) => (
+-            <PostCard key={p.id} post={p} wasUnscheduled onClick={() => onOpenPost(p.id)} />
++            <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
++              <PostCard post={p} wasUnscheduled onClick={() => onOpenPost(p.id)} />
++              <button
++                type="button"
++                onClick={(e) => {
++                  e.stopPropagation();
++                  onQueue(p.id);
++                }}
++                className="transition-colors duration-150"
++                style={{
++                  border: '1px dashed var(--border-strong)',
++                  borderRadius: 'var(--radius-input)',
++                  padding: '5px 8px',
++                  textAlign: 'center',
++                  fontSize: 10.5,
++                  fontWeight: 600,
++                  color: 'var(--ink-muted)',
++                  background: 'transparent',
++                  cursor: 'pointer',
++                }}
++              >
++                Add to queue
++              </button>
++            </div>
+           ))
+         )}
+       </div>
+ 
+       <div style={{ padding: '11px 12px', borderTop: '1px solid var(--border-hairline)' }}>
+         <button
+           type="button"
+           onClick={onNewDraft}
+           className="w-full transition-colors duration-150"
+           style={{
+diff --git a/components/calendar/WeekView.tsx b/components/calendar/WeekView.tsx
+index dbf508e..0d60402 100644
+--- a/components/calendar/WeekView.tsx
++++ b/components/calendar/WeekView.tsx
+@@ -1,37 +1,42 @@
+ 'use client';
+ 
+ import { useDroppable } from '@dnd-kit/core';
+ import type { DecoratedPost } from '@/lib/posts/decorate';
+-import { addDays, dateKeyFromDate, weekdayShort } from '@/lib/posts/dates';
++import { addDays, dateKeyFromDate, formatSlotLabel, weekdayShort } from '@/lib/posts/dates';
++import { openSlotsForDay } from '@/lib/posts/slots';
+ import PostCard from './PostCard';
+ 
+ const BEST = ['09:30', '11:00', '12:30', '09:00', '18:00', '11:30', '17:00'];
+ 
+ function DayColumn({
+   dateKey,
+   label,
+   dayNum,
+   best,
+   showBest,
+   isToday,
+   posts,
++  openSlots,
+   onOpenPost,
++  onSlotClick,
+ }: {
+   dateKey: number;
+   label: string;
+   dayNum: number;
+   best: string;
+   showBest: boolean;
+   isToday: boolean;
+   posts: DecoratedPost[];
++  openSlots: string[];
+   onOpenPost: (id: string) => void;
++  onSlotClick: (dateKey: number, time: string) => void;
+ }) {
+   const { setNodeRef, isOver } = useDroppable({ id: `day-${dateKey}`, data: { day: dateKey } });
+ 
+   return (
+     <div
+       ref={setNodeRef}
+       style={{
+         display: 'flex',
+         flexDirection: 'column',
+         gap: 7,
+@@ -62,34 +67,57 @@ function DayColumn({
+             borderRadius: 8,
+             padding: '5px 8px',
+           }}
+         >
+           Best: {best}
+         </div>
+       )}
+       {posts.map((p) => (
+         <PostCard key={p.id} post={p} wasUnscheduled={false} onClick={() => onOpenPost(p.id)} />
+       ))}
++      {openSlots.map((time) => (
++        <button
++          key={time}
++          type="button"
++          onClick={() => onSlotClick(dateKey, time)}
++          style={{
++            fontSize: 9.5,
++            color: 'var(--ink-muted)',
++            border: '1px dashed var(--border-strong)',
++            borderRadius: 8,
++            padding: '5px 8px',
++            background: 'transparent',
++            cursor: 'pointer',
++            textAlign: 'left',
++          }}
++        >
++          {formatSlotLabel(time)} · Open
++        </button>
++      ))}
+     </div>
+   );
+ }
+ 
+ export function WeekView({
+   weekStart,
+   postsByDay,
+   best,
++  slots,
+   onOpenPost,
++  onSlotClick,
+ }: {
+   weekStart: Date;
+   postsByDay: Map<number, DecoratedPost[]>;
+   best: boolean;
++  slots: string[];
+   onOpenPost: (id: string) => void;
++  onSlotClick: (dateKey: number, time: string) => void;
+ }) {
+   const todayKey = dateKeyFromDate(new Date());
+   const days = Array.from({ length: 7 }, (_, i) => {
+     const d = addDays(weekStart, i);
+     return {
+       date: d,
+       dateKey: dateKeyFromDate(d),
+       label: weekdayShort(d),
+       dayNum: d.getDate(),
+       best: BEST[i],
+@@ -99,28 +127,34 @@ export function WeekView({
+   return (
+     <div
+       style={{
+         height: '100%',
+         display: 'grid',
+         gridTemplateColumns: 'repeat(7, 1fr)',
+         gap: 9,
+         overflow: 'hidden',
+       }}
+     >
+-      {days.map((day) => (
+-        <DayColumn
+-          key={day.dateKey}
+-          dateKey={day.dateKey}
+-          label={day.label}
+-          dayNum={day.dayNum}
+-          best={day.best}
+-          showBest={best}
+-          isToday={day.dateKey === todayKey}
+-          posts={postsByDay.get(day.dateKey) ?? []}
+-          onOpenPost={onOpenPost}
+-        />
+-      ))}
++      {days.map((day) => {
++        const dayPosts = postsByDay.get(day.dateKey) ?? [];
++        const occupiedTimes = new Set(dayPosts.map((p) => p.time));
++        return (
++          <DayColumn
++            key={day.dateKey}
++            dateKey={day.dateKey}
++            label={day.label}
++            dayNum={day.dayNum}
++            best={day.best}
++            showBest={best}
++            isToday={day.dateKey === todayKey}
++            posts={dayPosts}
++            openSlots={openSlotsForDay(slots, occupiedTimes)}
++            onOpenPost={onOpenPost}
++            onSlotClick={onSlotClick}
++          />
++        );
++      })}
+     </div>
+   );
+ }
+ 
+ export default WeekView;
+diff --git a/components/settings/BrandSettingsEditor.tsx b/components/settings/BrandSettingsEditor.tsx
+index 791fb99..d0b024f 100644
+--- a/components/settings/BrandSettingsEditor.tsx
++++ b/components/settings/BrandSettingsEditor.tsx
+@@ -125,20 +125,21 @@ export default function BrandSettingsEditor() {
+ 
+       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, alignItems: 'start' }}>
+         {/* LEFT COLUMN */}
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+           <BrandBasicsCard bizId={setBiz} />
+           <VisualIdentityCard bizId={setBiz} />
+           <ToneOfVoiceCard bizId={setBiz} />
+           <VoiceExamplesCard bizId={setBiz} />
+           <StandingInstructionsCard bizId={setBiz} />
+           <BrandContextCard bizId={setBiz} />
++          <PostingScheduleCard bizId={setBiz} />
+           <AudienceCard bizId={setBiz} />
+         </div>
+ 
+         {/* RIGHT COLUMN */}
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+           <AiUsesCard name={biz.name} onSuggest={suggestWithAI} suggesting={suggesting} />
+           <ClientApprovalCard bizId={setBiz} />
+           <WorkspaceCard />
+           <PillarsCard bizId={setBiz} />
+           <OffersCard bizId={setBiz} />
+@@ -674,20 +675,60 @@ function AutosaveAreaWithLimit({
+       placeholder={placeholder}
+       maxLength={maxLength}
+       onChange={(e) => setDraft(e.target.value)}
+       onBlur={() => draft !== value && onCommit(draft)}
+       rows={rows}
+       style={textFieldStyle()}
+     />
+   );
+ }
+ 
++function PostingScheduleCard({ bizId }: { bizId: BizId }) {
++  const biz = useBusinessStore((s) => s.businesses[bizId]);
++  const updateBusiness = useBusinessStore((s) => s.updateBusiness);
++  if (!biz) return null;
++
++  const slots = biz.postingSlots ?? [];
++  const setSlot = (idx: number, value: string) =>
++    updateBusiness(bizId, { postingSlots: slots.map((t, i) => (i === idx ? value : t)) });
++
++  return (
++    <Card>
++      <Eyebrow style={{ display: 'block', marginBottom: 6 }}>Posting schedule</Eyebrow>
++      <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.55, marginBottom: 10 }}>
++        Preferred posting times — shown as open slots on the calendar and used by &ldquo;Add to
++        queue&rdquo;. Empty = default 8:00 / 12:00 / 17:00.
++      </div>
++      {slots.map((time, idx) => (
++        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
++          <input
++            type="time"
++            value={time}
++            onChange={(e) => setSlot(idx, e.target.value)}
++            style={{ ...smallInput, flex: 1 }}
++          />
++          <button
++            onClick={() => updateBusiness(bizId, { postingSlots: slots.filter((_, i) => i !== idx) })}
++            aria-label={`Remove posting time ${idx + 1}`}
++            style={removeBtn}
++          >
++            ×
++          </button>
++        </div>
++      ))}
++      <button onClick={() => updateBusiness(bizId, { postingSlots: [...slots, '09:00'] })} style={addBtn}>
++        + Add time
++      </button>
++    </Card>
++  );
++}
++
+ function AudienceCard({ bizId }: { bizId: BizId }) {
+   const biz = useBusinessStore((s) => s.businesses[bizId]);
+   const updateBusiness = useBusinessStore((s) => s.updateBusiness);
+   const [adding, setAdding] = React.useState(false);
+   const [name, setName] = React.useState('');
+   const [desc, setDesc] = React.useState('');
+ 
+   if (!biz) return null;
+ 
+   function addAudience() {
+diff --git a/lib/db/queries.ts b/lib/db/queries.ts
+index 14046d3..b14f901 100644
+--- a/lib/db/queries.ts
++++ b/lib/db/queries.ts
+@@ -62,20 +62,21 @@ interface BusinessRow {
+   pillars: Pillar[];
+   offers: Offer[];
+   default_prompts: string[];
+   accounts: Account[];
+   example_posts: string[];
+   share_token: string | null;
+   logo_url: string | null;
+   visual_kit: Record<string, unknown>;
+   instructions: string[];
+   context_notes: string | null;
++  posting_slots: string[];
+   created_at: string;
+   updated_at: string;
+ }
+ 
+ interface PostRow {
+   id: string;
+   user_id: string;
+   biz: string;
+   pl: string | null;
+   type: string | null;
+@@ -155,20 +156,21 @@ function mapBusiness(row: BusinessRow): DbBusiness {
+     pillars: row.pillars ?? [],
+     offers: row.offers ?? [],
+     defaultPrompts: row.default_prompts ?? [],
+     accounts: row.accounts ?? [],
+     examplePosts: row.example_posts ?? [],
+     shareToken: row.share_token,
+     logoUrl: row.logo_url,
+     visualKit: row.visual_kit ?? {},
+     instructions: row.instructions ?? [],
+     contextNotes: row.context_notes,
++    postingSlots: row.posting_slots ?? [],
+     createdAt: row.created_at,
+     updatedAt: row.updated_at,
+   };
+ }
+ 
+ function mapPost(row: PostRow): DbPost {
+   return {
+     id: row.id,
+     userId: row.user_id,
+     biz: row.biz,
+@@ -265,20 +267,21 @@ export function businessRowToApp(row: DbBusiness): SeedBusiness {
+       pl: a.platform as PlatformId,
+       h: a.handle,
+       f: a.followers,
+     })),
+     examples: row.examplePosts,
+     shareToken: row.shareToken ?? undefined,
+     logoUrl: row.logoUrl ?? undefined,
+     visualKit: (row.visualKit as SeedBusiness['visualKit']) ?? undefined,
+     instructions: row.instructions ?? [],
+     contextNotes: row.contextNotes ?? undefined,
++    postingSlots: row.postingSlots ?? [],
+   };
+ }
+ 
+ /** The app's `SeedBusiness` shape -> a row suitable for insert/upsert into `business`. */
+ export function appBusinessToRow(
+   biz: SeedBusiness,
+   userId: string
+ ): Omit<BusinessRow, "id" | "created_at" | "updated_at"> {
+   return {
+     user_id: userId,
+@@ -308,20 +311,21 @@ export function appBusinessToRow(
+       platform: a.pl as Account["platform"],
+       handle: a.h,
+       followers: a.f,
+     })),
+     example_posts: biz.examples ?? [],
+     share_token: biz.shareToken ?? null,
+     logo_url: biz.logoUrl ?? null,
+     visual_kit: biz.visualKit ?? {},
+     instructions: biz.instructions ?? [],
+     context_notes: biz.contextNotes ?? null,
++    posting_slots: biz.postingSlots ?? [],
+   };
+ }
+ 
+ /** `DbPost` -> the app's `SeedPost` shape. */
+ export function postRowToApp(row: DbPost): SeedPost {
+   return {
+     id: row.id,
+     biz: row.biz as BizId,
+     pl: (row.pl ?? "ig") as PlatformId,
+     type: row.type ?? "Post",
+@@ -552,34 +556,36 @@ export async function upsertBusiness(
+   business: SeedBusiness,
+   userId: string
+ ): Promise<DbBusiness> {
+   const row = appBusinessToRow(business, userId);
+   let { data, error } = await client
+     .from("business")
+     .upsert(row, { onConflict: "user_id,slug" })
+     .select("*")
+     .single();
+ 
+-  // Pre-0005/0008 schema: retry without the new columns so existing brand-settings
+-  // saves keep working (voice examples / review link / standing instructions /
+-  // brand context won't persist until the relevant migration is applied).
++  // Pre-0005/0008/0009 schema: retry without the new columns so existing
++  // brand-settings saves keep working (voice examples / review link /
++  // standing instructions / brand context / posting slots won't persist
++  // until the relevant migration is applied).
+   if (isMissingColumnError(error)) {
+     console.warn(
+       "Supabase migration pending — saving business without newer brand columns."
+     );
+     const {
+       example_posts: _examples,
+       share_token: _token,
+       logo_url: _logo,
+       visual_kit: _kit,
+       instructions: _instructions,
+       context_notes: _contextNotes,
++      posting_slots: _postingSlots,
+       ...legacyRow
+     } = row;
+     ({ data, error } = await client
+       .from("business")
+       .upsert(legacyRow, { onConflict: "user_id,slug" })
+       .select("*")
+       .single());
+   }
+ 
+   if (error) throw error;
+diff --git a/lib/db/types.ts b/lib/db/types.ts
+index 0db8b95..ddb9d31 100644
+--- a/lib/db/types.ts
++++ b/lib/db/types.ts
+@@ -112,20 +112,22 @@ export interface DbBusiness {
+   /** "Best posts" voice examples, injected as few-shot into generations. */
+   examplePosts: string[];
+   /** Public token for the client review link; null until approval is enabled. */
+   shareToken: string | null;
+   logoUrl: string | null;
+   visualKit: Record<string, unknown>;
+   /** Standing rules applied to EVERY generation. */
+   instructions: string[];
+   /** Free-text "everything the AI should know about this brand". */
+   contextNotes: string | null;
++  /** Preferred posting times, "HH:MM" 24h. */
++  postingSlots: string[];
+ 
+   createdAt: string;
+   updatedAt: string;
+ }
+ 
+ // ---------------------------------------------------------------------------
+ // post
+ // ---------------------------------------------------------------------------
+ 
+ export interface DbPost {
+diff --git a/lib/posts/dates.ts b/lib/posts/dates.ts
+index e95e3a3..afe7a5c 100644
+--- a/lib/posts/dates.ts
++++ b/lib/posts/dates.ts
+@@ -95,10 +95,19 @@ export function formatWeekRangeLabel(weekStart: Date): string {
+ }
+ 
+ export function sameYearMonth(key: number, year: number, month: number): boolean {
+   const d = parseDateKey(key);
+   return d.year === year && d.month === month;
+ }
+ 
+ export function weekdayShort(d: Date): string {
+   return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+ }
++
++/** Formats a 24h "HH:MM" posting-slot time as 12h with am/pm, e.g. "8:00 AM". */
++export function formatSlotLabel(time: string): string {
++  const [hStr, mStr] = time.split(':');
++  const h = Number(hStr);
++  const period = h < 12 ? 'AM' : 'PM';
++  const h12 = h % 12 === 0 ? 12 : h % 12;
++  return `${h12}:${mStr} ${period}`;
++}
+diff --git a/lib/posts/slots.test.ts b/lib/posts/slots.test.ts
+new file mode 100644
+index 0000000..f08ff0e
+--- /dev/null
++++ b/lib/posts/slots.test.ts
+@@ -0,0 +1,85 @@
++import { describe, expect, it } from 'vitest';
++import { dateKeyFromDate } from './dates';
++import { SLOT_DEFAULTS, effectiveSlots, nextOpenSlot, openSlotsForDay } from './slots';
++
++describe('effectiveSlots', () => {
++  it('falls back to defaults when empty or undefined', () => {
++    expect(effectiveSlots(undefined)).toEqual(SLOT_DEFAULTS);
++    expect(effectiveSlots([])).toEqual(SLOT_DEFAULTS);
++  });
++
++  it('sorts and de-dupes configured slots', () => {
++    expect(effectiveSlots(['17:00', '08:00', '08:00', '12:00'])).toEqual([
++      '08:00',
++      '12:00',
++      '17:00',
++    ]);
++  });
++
++  it('drops invalid HH:MM values', () => {
++    expect(effectiveSlots(['9:00', '25:00', '08:60', 'noon', '10:15'])).toEqual(['10:15']);
++  });
++
++  it('falls back to defaults when all configured values are invalid', () => {
++    expect(effectiveSlots(['not-a-time', ''])).toEqual(SLOT_DEFAULTS);
++  });
++});
++
++describe('openSlotsForDay', () => {
++  it('filters out occupied slot times', () => {
++    const slots = ['08:00', '12:00', '17:00'];
++    const occupied = new Set(['12:00']);
++    expect(openSlotsForDay(slots, occupied)).toEqual(['08:00', '17:00']);
++  });
++
++  it('returns all slots when nothing is occupied', () => {
++    const slots = ['08:00', '12:00'];
++    expect(openSlotsForDay(slots, new Set())).toEqual(['08:00', '12:00']);
++  });
++});
++
++describe('nextOpenSlot', () => {
++  const slots = ['08:00', '12:00', '17:00'];
++  const day1 = 20260722; // arbitrary YYYYMMDD
++  const day2 = 20260723;
++  const day3 = 20260724;
++
++  it('returns the earliest slot on fromDateKey when free', () => {
++    const occupiedByDay = new Map<number, Set<string>>();
++    expect(nextOpenSlot(slots, occupiedByDay, day1)).toEqual({ day: day1, time: '08:00' });
++  });
++
++  it('skips occupied slots on the same day before trying later slots', () => {
++    const occupiedByDay = new Map<number, Set<string>>([[day1, new Set(['08:00'])]]);
++    expect(nextOpenSlot(slots, occupiedByDay, day1)).toEqual({ day: day1, time: '12:00' });
++  });
++
++  it('rolls to the next day when every slot on the starting day is occupied', () => {
++    const occupiedByDay = new Map<number, Set<string>>([
++      [day1, new Set(['08:00', '12:00', '17:00'])],
++    ]);
++    expect(nextOpenSlot(slots, occupiedByDay, day1)).toEqual({ day: day2, time: '08:00' });
++  });
++
++  it('keeps rolling forward across multiple fully-booked days', () => {
++    const occupiedByDay = new Map<number, Set<string>>([
++      [day1, new Set(['08:00', '12:00', '17:00'])],
++      [day2, new Set(['08:00', '12:00', '17:00'])],
++    ]);
++    expect(nextOpenSlot(slots, occupiedByDay, day1)).toEqual({ day: day3, time: '08:00' });
++  });
++
++  it('returns null when every slot is occupied through the horizon', () => {
++    const occupiedByDay = new Map<number, Set<string>>();
++    const from = dateKeyFromDate(new Date(2026, 6, 1));
++    for (let i = 0; i <= 30; i++) {
++      const d = new Date(2026, 6, 1 + i);
++      occupiedByDay.set(dateKeyFromDate(d), new Set(slots));
++    }
++    expect(nextOpenSlot(slots, occupiedByDay, from, 30)).toBeNull();
++  });
++
++  it('returns null when there are no slots at all', () => {
++    expect(nextOpenSlot([], new Map(), day1)).toBeNull();
++  });
++});
+diff --git a/lib/posts/slots.ts b/lib/posts/slots.ts
+new file mode 100644
+index 0000000..221243b
+--- /dev/null
++++ b/lib/posts/slots.ts
+@@ -0,0 +1,53 @@
++/**
++ * Pure slot-scheduling helpers for per-business "posting slots" (preferred
++ * posting times, e.g. 08:00 / 12:00 / 17:00). No React, no store, no I/O —
++ * everything here is deterministic given its inputs so it's cheap to test.
++ */
++
++import { addDays, dateFromKey, dateKeyFromDate } from './dates';
++
++/** Used when a business has no posting slots configured. */
++export const SLOT_DEFAULTS = ['08:00', '12:00', '17:00'];
++
++const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
++
++/** Sorted, de-duped, valid "HH:MM" slot times; falls back to SLOT_DEFAULTS when empty. */
++export function effectiveSlots(configured?: string[]): string[] {
++  const valid = (configured ?? []).filter((t) => HHMM_RE.test(t));
++  const unique = Array.from(new Set(valid)).sort();
++  return unique.length ? unique : [...SLOT_DEFAULTS];
++}
++
++/** Slot times with no post scheduled at them. */
++export function openSlotsForDay(slots: string[], occupiedTimes: Set<string>): string[] {
++  return slots.filter((t) => !occupiedTimes.has(t));
++}
++
++/**
++ * First (day, time) that's open, scanning forward from `fromDateKey` through
++ * `horizonDays` inclusive, day by day and — within each day — in sorted slot
++ * order. Returns null if nothing is open within the horizon (or if there are
++ * no slots at all).
++ */
++export function nextOpenSlot(
++  slots: string[],
++  occupiedByDay: Map<number, Set<string>>,
++  fromDateKey: number,
++  horizonDays = 30
++): { day: number; time: string } | null {
++  if (!slots.length) return null;
++  const sorted = [...slots].sort();
++
++  let cursor = dateFromKey(fromDateKey);
++  for (let i = 0; i <= horizonDays; i++) {
++    const dayKey = dateKeyFromDate(cursor);
++    const occupied = occupiedByDay.get(dayKey);
++    for (const time of sorted) {
++      if (!occupied || !occupied.has(time)) {
++        return { day: dayKey, time };
++      }
++    }
++    cursor = addDays(cursor, 1);
++  }
++  return null;
++}
+diff --git a/lib/seed/types.ts b/lib/seed/types.ts
+index 458d90f..40b9a43 100644
+--- a/lib/seed/types.ts
++++ b/lib/seed/types.ts
+@@ -199,20 +199,22 @@ export interface SeedBrandSettings {
+   examples: string[];
+   /**
+    * Public token for the client review link (/review/<token>). Absent until
+    * the user enables client approval for this business.
+    */
+   shareToken?: string;
+   /** Standing rules applied to EVERY generation. One line each, max 15. */
+   instructions?: string[];
+   /** Free-text "everything the AI should know about this brand", max 50000 chars. */
+   contextNotes?: string;
++  /** Preferred posting times, "HH:MM" 24h, sorted. */
++  postingSlots?: string[];
+   /** Brand logo public URL for visual grounding. */
+   logoUrl?: string;
+   /** Visual production kit. */
+   visualKit?: {
+     photographyStyle?: string;
+     artDirection?: string;
+     bannedPatterns?: string[];
+     referenceMediaIds?: string[];
+   };
+ }
+diff --git a/supabase/migrations/0009_posting_slots.sql b/supabase/migrations/0009_posting_slots.sql
+new file mode 100644
+index 0000000..51f7df7
+--- /dev/null
++++ b/supabase/migrations/0009_posting_slots.sql
+@@ -0,0 +1,8 @@
++-- ContentOS — per-business posting slots (preferred posting times)
++-- Applies via Supabase SQL editor or `supabase db push`.
++-- Idempotent: safe to re-run.
++
++-- Preferred posting times, "HH:MM" 24h, e.g. {08:00,12:00,17:00}. Empty means
++-- "use the app defaults" — see lib/posts/slots.ts SLOT_DEFAULTS.
++alter table business
++  add column if not exists posting_slots text[] not null default '{}';

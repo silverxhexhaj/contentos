@@ -123,3 +123,76 @@ npx tsc --noEmit -p .  → no output (clean)
 - Not exercised end-to-end against a live Supabase instance (no `CRON_SECRET`
   / DB configured in this environment) — verified via test suite + typecheck
   + lint + manual code reading only.
+
+---
+
+# Task 9 fix report — Review findings addressed
+
+## Status: DONE
+
+## Commit
+`7cc2283` — "Fix cron publish worker: don't mark queued posts as published"
+(on top of `958920d`, branch `feature/stanley-adoption`)
+
+## Findings fixed
+
+1. **CRITICAL — cron marked `queued` posts as `published`.**
+   `app/api/cron/publish/route.ts`: replaced the `ok = status === 'published'
+   || status === 'queued'` collapse with a three-way branch:
+   - `result.status === 'published'` → `post.status = 'published'`,
+     `published += 1`.
+   - `result.status === 'queued'` → post left as `scheduled` (no update
+     call), counted in a new `queued` summary field — never reported as
+     published.
+   - anything else (`'failed'`, `'export_only'`) → `post.status = 'failed'`,
+     `failed += 1`.
+   This directly resolves the concern flagged in the original task-9 report
+   (§3 "Design call flagged for review" and the matching Concerns entry):
+   adapter-less platforms (e.g. X) no longer flip a post to "published" in
+   the calendar when nothing was actually sent externally. Per-post
+   `try/catch` and the best-effort failed-status guard in the `catch` block
+   are unchanged. Response/log summary now includes `queued` alongside
+   `published`/`failed`/`skipped`.
+
+2. **MINOR — unbounded initial query.** Added `.limit(QUERY_LIMIT)`
+   (`QUERY_LIMIT = 500`) to the `status = 'scheduled'` select in
+   `app/api/cron/publish/route.ts`, so the DB round-trip is bounded
+   independent of table growth. Existing `BATCH_CAP = 50` (applied via
+   `.slice(0, BATCH_CAP)` after `duePosts()` filtering) is unchanged.
+
+3. **MINOR — non-constant-time secret compare.** `isAuthorized()` now
+   buffers both the received header and the expected `Bearer ${secret}`
+   string, short-circuits on length mismatch (not secret-dependent — no
+   worse a signal than a plain `===` already gave), and otherwise compares
+   with `crypto.timingSafeEqual`. Still returns 401 on mismatch, 503 when
+   `CRON_SECRET` is unset (unchanged, checked earlier in `handle`). No
+   secret value is logged anywhere in the diff.
+
+`lib/publish/execute.ts` and `app/api/publish/route.ts` (manual route) were
+not touched — publish semantics there are unchanged, per instructions.
+
+## Verification
+
+```
+npm test          → Test Files 13 passed (13); Tests 107 passed (107)
+npm run lint      → 0 errors, 12 pre-existing warnings (unrelated files:
+                     components/studio/VisualCard.tsx, lib/db/queries.ts,
+                     lib/store/studioStore.ts) — unchanged from before this fix
+npx tsc --noEmit  → clean, no output
+```
+
+## Concerns
+- No automated test file exists for `app/api/cron/publish/route.ts` (no
+  Supabase test harness in this repo's vitest scope), so the new branch
+  logic was verified by test suite (unaffected) + typecheck + lint + manual
+  line-by-line review rather than a route-level regression test asserting
+  the summary counts.
+- Posts on adapter-less platforms will now sit indefinitely in `scheduled`
+  and keep matching `duePosts()` on every subsequent cron run (since their
+  `day`/`time` stays in the past and their status never advances), causing
+  a new `publish_job` row to be inserted each run until a real adapter
+  ships or a human intervenes. This is the correct behavior per the fix
+  brief (never report queued as published), but worth flagging as a
+  product/ops follow-up: consider either a distinct post status (e.g.
+  `queued`) or a max-retry/backoff so the job table doesn't accumulate
+  duplicate queued rows for the same post.

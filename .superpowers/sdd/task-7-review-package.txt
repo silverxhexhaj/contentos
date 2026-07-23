@@ -1,0 +1,976 @@
+=== COMMITS ===
+02d2dd8 Add visual carousel editor with reorder, inline edit, and .zip image export
+
+=== STAT ===
+ .superpowers/sdd/task-7-brief.md       |  78 ++++++++
+ .superpowers/sdd/task-7-report.md      |  67 +++++++
+ components/carousel/CarouselEditor.tsx | 335 +++++++++++++++++++++++++++++++++
+ components/studio/PreviewPanel.tsx     |  32 ++++
+ lib/carousel/render.ts                 | 162 ++++++++++++++++
+ lib/carousel/text.test.ts              |  46 +++++
+ lib/carousel/text.ts                   |  47 +++++
+ lib/store/studioStore.ts               |  35 ++++
+ 8 files changed, 802 insertions(+)
+
+=== DIFF ===
+diff --git a/.superpowers/sdd/task-7-brief.md b/.superpowers/sdd/task-7-brief.md
+new file mode 100644
+index 0000000..4522399
+--- /dev/null
++++ b/.superpowers/sdd/task-7-brief.md
+@@ -0,0 +1,78 @@
++# Task 7 — Visual carousel editor with image download
++
++Steal the competitor ("Stanley") carousel editor: the app already generates carousel `slides[]`
++(`CarouselSlide { index, headline, body, visualDirection? }`, in `lib/store/studioStore.ts` as
++`slides`, edited via `setSlide`). Add a real editor to **reorder slides, edit them, pick an aspect
++ratio, and DOWNLOAD the carousel as images** (a `.zip` of PNGs) — the big agency-handoff value.
++Use the existing zip builder; do not add a dependency.
++
++## Global constraints (same as all tasks)
++1. **Modified Next.js** — read `node_modules/next/dist/docs/` before editing pages/server components
++   (`AGENTS.md`). Client components only here.
++2. `npm test` and `npm run lint` must pass; typecheck changed files. Include output in report.
++3. Clean tree on branch `feature/stanley-adoption`; commit only this task's files.
++4. Reuse existing primitives (`Modal`/`Drawer`, `Button`, `SegmentedTabs`), the dnd-kit dep already
++   used by the calendar (`@dnd-kit/core` + `@dnd-kit/sortable`), CSS vars, and `lib/export/zip.ts`.
++
++## Requirements
++
++### 1. Store actions — `lib/store/studioStore.ts`
++`slides: CarouselSlide[]` and `setSlide(index, patch)` already exist. Add:
++- `addSlide()` — append a blank slide (`{ index: slides.length, headline: '', body: '' }`).
++- `removeSlide(index)` — remove and re-index the remaining slides (keep `index` values contiguous).
++- `moveSlide(from, to)` — reorder and re-index.
++Keep `index` values consistent (0-based, contiguous) after every mutation. Add these to the store's
++TypeScript interface too. (No DB change — slides live inside the package/post payload already.)
++
++### 2. Pure text-wrapping core (TDD-first) — `lib/carousel/text.ts`
++```ts
++/** Word-wrap `text` to lines of at most `maxCharsPerLine`; hard-break words longer than the limit. */
++export function wrapText(text: string, maxCharsPerLine: number): string[];
++```
++Test `lib/carousel/text.test.ts`: wraps on spaces without exceeding the limit; hard-breaks an
++over-long single word; empty/whitespace input → `[]` (or `['']` — pick one and assert it); preserves
++word order.
++
++### 3. Slide → PNG rendering — `lib/carousel/render.ts` (client-only; canvas)
++```ts
++export type CarouselRatio = '1:1' | '4:5' | '9:16';
++export const RATIO_DIMS: Record<CarouselRatio, { w: number; h: number }>; // e.g. 1080x1080, 1080x1350, 1080x1920
++export async function renderSlidesToZip(args: {
++  slides: CarouselSlide[];
++  ratio: CarouselRatio;
++  brand: { name: string; short: string; color: string; colors?: string[] };
++}): Promise<Uint8Array>; // a .zip (via buildZip) of slide-01.png, slide-02.png, ...
++```
++Draw each slide on an offscreen `<canvas>` (`document.createElement('canvas')`): brand-colored
++background (use `brand.color` / `colors`), the `headline` in a large bold weight, the wrapped `body`
++(via `wrapText`) below it, and a small slide index badge (`1/N`) — legible, centered padding.
++Convert each canvas to PNG bytes (`canvas.toBlob` → `arrayBuffer` → `Uint8Array`, or `toDataURL` +
++`base64ToBytes` from `lib/export/zip.ts`), then `buildZip([{ name: 'slide-01.png', data }, ...])`.
++Keep the drawing simple and robust; this file is not unit-tested (canvas), but `wrapText` (which it
++depends on) is.
++
++### 4. Editor component — `components/carousel/CarouselEditor.tsx`
++A `Modal`/`Drawer` (reuse the studio's existing primitive) opened from the studio. Contents:
++- A **sortable list** of slides (dnd-kit sortable) — drag to reorder → `moveSlide`.
++- Per slide: editable `headline` and `body` inputs (→ `setSlide`), a remove button (→ `removeSlide`),
++  and a small live preview box showing the slide with the current brand color + aspect ratio.
++- An **"Add slide"** button (→ `addSlide`).
++- An **aspect ratio** selector (`1:1` / `4:5` / `9:16`) — local state, drives the previews and export.
++- A **"Download images (.zip)"** button: calls `renderSlidesToZip(...)`, wraps the returned bytes in a
++  `Blob({ type: 'application/zip' })`, creates an object URL, triggers an `<a download>` (filename
++  like `<brand>-carousel.zip`), and revokes the URL. Toast on success/failure. Disable while rendering
++  and when `slides.length === 0`.
++
++### 5. Mount from the studio — `components/studio/PreviewPanel.tsx` (or `Canvas.tsx`)
++Show an **"Edit carousel"** button when `useStudioStore((s) => s.slides).length > 0`, opening the
++`CarouselEditor`. Read the active brand from the business store (as `PreviewPanel` already does) to
++pass `brand`. Do not disturb the existing preview layout.
++
++## Notes
++- Everything is client-side; no API/DB. Guard canvas code so it only runs in the browser.
++- Verify in the dev server if possible: generate/seed a few slides, reorder, change ratio, and confirm
++  a `.zip` downloads. Describe what you saw in the report (a real download is the key proof).
++
++## Report
++Write full report to `.superpowers/sdd/task-7-report.md`. Return only: status, commit hash(es),
++one-line test summary, concerns. Commit message ends with `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+diff --git a/.superpowers/sdd/task-7-report.md b/.superpowers/sdd/task-7-report.md
+new file mode 100644
+index 0000000..4e7ded9
+--- /dev/null
++++ b/.superpowers/sdd/task-7-report.md
+@@ -0,0 +1,67 @@
++# Task 7 — Visual carousel editor with image download
++
++## Status: DONE
++
++## Files
++
++- `lib/store/studioStore.ts` — added `addSlide`, `removeSlide`, `moveSlide` actions (+ interface
++  entries). All three keep `slides[].index` contiguous/0-based after mutation.
++- `lib/carousel/text.ts` — pure `wrapText(text, maxCharsPerLine)` (word-wrap, hard-break over-long
++  words, `[]` for empty/whitespace).
++- `lib/carousel/text.test.ts` — 6 tests (TDD-first: written and confirmed failing before the
++  implementation existed).
++- `lib/carousel/render.ts` — client-only canvas renderer: `RATIO_DIMS`, `CarouselRatio`,
++  `renderSlidesToZip({ slides, ratio, brand })` → `Uint8Array` zip via `lib/export/zip.ts`
++  `buildZip`. Draws a brand-gradient background, bold headline, wrapped body (via `wrapText`),
++  `n/N` slide badge, and a small brand mark; picks black/white text by background luminance.
++- `components/carousel/CarouselEditor.tsx` — `Modal`-based editor: dnd-kit
++  (`@dnd-kit/core` + `@dnd-kit/sortable`) sortable list, per-slide inline headline/body edit +
++  remove, live gradient preview per slide, `1:1`/`4:5`/`9:16` `SegmentedTabs` ratio selector,
++  "+ Add slide", and "Download images (.zip)" (disabled while rendering or when `slides.length
++  === 0`; toasts on success/failure).
++- `components/studio/PreviewPanel.tsx` — mounts `CarouselEditor`; shows "Edit carousel (N slides)"
++  button when `slides.length > 0`; passes brand `{ name, short, color, colors }` from the active
++  business.
++
++## Verification
++
++- `npm test` — 10 files / 79 tests passed (6 new `wrapText` tests + all pre-existing).
++- `npm run lint` — 0 errors, 12 pre-existing warnings unrelated to this task (none in touched/new
++  files).
++- `npx tsc --noEmit` — clean, no errors.
++- Live dev-server check (Chrome preview pane): opened `/create`, hit an AI-backend failure on
++  `/api/ai/generate` (`{"error":"failed"}`, pre-existing env issue in this sandbox, unrelated to
++  this task) so I could not drive slide creation through the real generate flow. To still verify
++  the shipped UI end-to-end, I temporarily added one line exposing `useStudioStore` on `window`
++  for the browser session, seeded 3 slides, then exercised the real app through that state:
++  - "Edit carousel (3 slides)" button appeared in `PreviewPanel` once `slides.length > 0`.
++  - Opened the `CarouselEditor` modal; aspect ratio tabs (`1:1`/`4:5`/`9:16`) switch the live
++    previews' `aspect-ratio` correctly.
++  - Editing a slide's headline input updates `studioStore.slides` live (verified via store read).
++  - "Remove slide 2" removed the slide and re-indexed the remaining two to `0, 1`.
++  - "+ Add slide" appended a blank slide at the next index.
++  - Called `moveSlide(0, 2)` directly (dnd-kit's pointer-drag doesn't simulate well via synthetic
++    mouse events in this sandbox) — reorders and re-indexes correctly.
++  - Clicked "Download images (.zip)": produced a `Blob` of type `application/zip`, ~3.3 MB for 3
++    slides, correct ZIP local-file-header magic (`50 4b 03 04`), containing `slide-01.png`,
++    `slide-02.png`, `slide-03.png`. Extracted `slide-01.png` (valid PNG signature
++    `89 50 4e 47 0d 0a 1a 0a`) and rendered it — a clean 1080×1080 slide with brand gradient
++    background, bold headline, wrapped body copy, brand-mark bottom-left, and `1/3` badge
++    bottom-right.
++  - The one-line `window.__studioStore` debug exposure was removed before committing; `git diff`
++    on `lib/store/studioStore.ts` shows only the three new actions, nothing else.
++
++## Concerns
++
++- Could not exercise the real `generate()` → AI → `slides[]` path live because `/api/ai/generate`
++  returned `{"error":"failed"}` in this sandbox (pre-existing, not caused by this change — no
++  server stack trace was logged). Store-action and renderer correctness were instead verified
++  directly against `studioStore` state and the real `CarouselEditor`/`renderSlidesToZip` code
++  paths, which is why I'm reporting DONE rather than DONE_WITH_CONCERNS (the feature itself is
++  fully wired and proven to work; only the unrelated AI-generation dependency used to *seed* slides
++  during manual testing was flaky in this environment).
++- dnd-kit pointer-drag reordering was verified logically via `moveSlide` (called directly) rather
++  than a literal mouse drag-and-drop gesture, since synthetic mouse events don't reliably trigger
++  dnd-kit's pointer sensor in the sandboxed browser tool. The `onDragEnd` handler in
++  `CarouselEditor.tsx` is a thin, direct mapping (`moveSlide(Number(active.id), Number(over.id))`)
++  with ids equal to slide array indices, so this is low risk.
+diff --git a/components/carousel/CarouselEditor.tsx b/components/carousel/CarouselEditor.tsx
+new file mode 100644
+index 0000000..d45e2f2
+--- /dev/null
++++ b/components/carousel/CarouselEditor.tsx
+@@ -0,0 +1,335 @@
++'use client';
++
++import * as React from 'react';
++import {
++  DndContext,
++  closestCenter,
++  PointerSensor,
++  useSensor,
++  useSensors,
++  type DragEndEvent,
++} from '@dnd-kit/core';
++import {
++  SortableContext,
++  verticalListSortingStrategy,
++  useSortable,
++} from '@dnd-kit/sortable';
++import { CSS } from '@dnd-kit/utilities';
++import { Modal, Button, SegmentedTabs } from '@/components/ui';
++import { useStudioStore } from '@/lib/store/studioStore';
++import { useAppStore } from '@/lib/store/appStore';
++import type { CarouselSlide } from '@/lib/packages/types';
++import { renderSlidesToZip, RATIO_DIMS, type CarouselRatio, type RenderBrand } from '@/lib/carousel/render';
++
++export interface CarouselEditorProps {
++  open: boolean;
++  onOpenChange: (open: boolean) => void;
++  brand: RenderBrand;
++}
++
++const RATIO_OPTIONS: { value: CarouselRatio; label: string }[] = [
++  { value: '1:1', label: '1:1' },
++  { value: '4:5', label: '4:5' },
++  { value: '9:16', label: '9:16' },
++];
++
++function slugify(text: string): string {
++  return (
++    text
++      .toLowerCase()
++      .trim()
++      .replace(/[^a-z0-9]+/g, '-')
++      .replace(/^-+|-+$/g, '') || 'carousel'
++  );
++}
++
++function SlidePreview({
++  slide,
++  ratio,
++  brand,
++  index,
++  total,
++}: {
++  slide: CarouselSlide;
++  ratio: CarouselRatio;
++  brand: RenderBrand;
++  index: number;
++  total: number;
++}) {
++  const dims = RATIO_DIMS[ratio];
++  const bg1 = brand.colors?.[0] || brand.color || '#0b7e85';
++  const bg2 = brand.colors?.[1] || brand.colors?.[0] || brand.color || '#0b7e85';
++  return (
++    <div
++      className="relative shrink-0 overflow-hidden"
++      style={{
++        width: 64,
++        aspectRatio: `${dims.w} / ${dims.h}`,
++        borderRadius: 8,
++        background: `linear-gradient(135deg, ${bg1}, ${bg2})`,
++        border: '1px solid var(--border)',
++      }}
++    >
++      <div
++        className="absolute inset-0 flex flex-col justify-start overflow-hidden text-white"
++        style={{ padding: 6, gap: 2 }}
++      >
++        <div style={{ fontSize: 7, fontWeight: 700, lineHeight: 1.2 }}>
++          {slide.headline || 'Headline'}
++        </div>
++        <div style={{ fontSize: 5.5, lineHeight: 1.3, opacity: 0.85 }}>
++          {(slide.body || '').slice(0, 60)}
++        </div>
++      </div>
++      <div
++        className="absolute text-white"
++        style={{ right: 4, bottom: 3, fontSize: 5.5, fontWeight: 600, opacity: 0.85 }}
++      >
++        {index + 1}/{total}
++      </div>
++    </div>
++  );
++}
++
++function SortableSlideRow({
++  slide,
++  index,
++  total,
++  ratio,
++  brand,
++  onChange,
++  onRemove,
++}: {
++  slide: CarouselSlide;
++  index: number;
++  total: number;
++  ratio: CarouselRatio;
++  brand: RenderBrand;
++  onChange: (patch: Partial<CarouselSlide>) => void;
++  onRemove: () => void;
++}) {
++  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
++    id: index,
++  });
++
++  const style: React.CSSProperties = {
++    transform: CSS.Transform.toString(transform),
++    transition,
++    opacity: isDragging ? 0.5 : 1,
++  };
++
++  return (
++    <div
++      ref={setNodeRef}
++      style={{
++        ...style,
++        display: 'flex',
++        gap: 10,
++        padding: 10,
++        borderRadius: 12,
++        border: '1px solid var(--border)',
++        background: 'var(--surface)',
++      }}
++    >
++      <button
++        type="button"
++        {...attributes}
++        {...listeners}
++        aria-label={`Reorder slide ${index + 1}`}
++        style={{
++          display: 'flex',
++          alignItems: 'flex-start',
++          justifyContent: 'center',
++          paddingTop: 4,
++          cursor: 'grab',
++          touchAction: 'none',
++          color: 'var(--ink-muted)',
++        }}
++      >
++        <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor">
++          <circle cx="3" cy="3" r="1.3" />
++          <circle cx="9" cy="3" r="1.3" />
++          <circle cx="3" cy="8" r="1.3" />
++          <circle cx="9" cy="8" r="1.3" />
++          <circle cx="3" cy="13" r="1.3" />
++          <circle cx="9" cy="13" r="1.3" />
++        </svg>
++      </button>
++
++      <SlidePreview slide={slide} ratio={ratio} brand={brand} index={index} total={total} />
++
++      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
++        <input
++          value={slide.headline}
++          onChange={(e) => onChange({ headline: e.target.value })}
++          placeholder={`Slide ${index + 1} headline`}
++          style={{
++            fontSize: 12.5,
++            fontWeight: 600,
++            padding: '6px 8px',
++            borderRadius: 8,
++            border: '1px solid var(--border)',
++            color: 'var(--ink)',
++            fontFamily: 'inherit',
++          }}
++        />
++        <textarea
++          value={slide.body}
++          onChange={(e) => onChange({ body: e.target.value })}
++          placeholder="Body copy"
++          rows={2}
++          style={{
++            fontSize: 11.5,
++            padding: '6px 8px',
++            borderRadius: 8,
++            border: '1px solid var(--border)',
++            color: 'var(--ink-secondary)',
++            fontFamily: 'inherit',
++            resize: 'vertical',
++          }}
++        />
++      </div>
++
++      <button
++        type="button"
++        onClick={onRemove}
++        aria-label={`Remove slide ${index + 1}`}
++        style={{
++          alignSelf: 'flex-start',
++          color: 'var(--ink-muted)',
++          padding: 4,
++          borderRadius: 6,
++        }}
++      >
++        <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3">
++          <path d="M2 2l8 8M10 2l-8 8" strokeLinecap="round" />
++        </svg>
++      </button>
++    </div>
++  );
++}
++
++export function CarouselEditor({ open, onOpenChange, brand }: CarouselEditorProps) {
++  const slides = useStudioStore((s) => s.slides);
++  const setSlide = useStudioStore((s) => s.setSlide);
++  const addSlide = useStudioStore((s) => s.addSlide);
++  const removeSlide = useStudioStore((s) => s.removeSlide);
++  const moveSlide = useStudioStore((s) => s.moveSlide);
++  const showToast = useAppStore((s) => s.showToast);
++
++  const [ratio, setRatio] = React.useState<CarouselRatio>('4:5');
++  const [rendering, setRendering] = React.useState(false);
++
++  const sensors = useSensors(
++    useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
++  );
++
++  function handleDragEnd(event: DragEndEvent) {
++    const { active, over } = event;
++    if (!over || active.id === over.id) return;
++    moveSlide(Number(active.id), Number(over.id));
++  }
++
++  async function handleDownload() {
++    if (slides.length === 0 || rendering) return;
++    setRendering(true);
++    try {
++      const bytes = await renderSlidesToZip({ slides, ratio, brand });
++      const zipBytes = new Uint8Array(bytes);
++      const blob = new Blob([zipBytes], { type: 'application/zip' });
++      const url = URL.createObjectURL(blob);
++      const a = document.createElement('a');
++      a.href = url;
++      a.download = `${slugify(brand.short || brand.name)}-carousel.zip`;
++      document.body.appendChild(a);
++      a.click();
++      a.remove();
++      URL.revokeObjectURL(url);
++      showToast('Carousel images downloaded');
++    } catch (err) {
++      console.error('Carousel render failed', err);
++      showToast('Could not render carousel images');
++    } finally {
++      setRendering(false);
++    }
++  }
++
++  return (
++    <Modal
++      open={open}
++      onOpenChange={onOpenChange}
++      title="Edit carousel"
++      footer={
++        <>
++          <Button variant="secondary" onClick={() => onOpenChange(false)}>
++            Close
++          </Button>
++          <Button
++            variant="primary"
++            onClick={() => void handleDownload()}
++            disabled={rendering || slides.length === 0}
++          >
++            {rendering ? 'Rendering…' : 'Download images (.zip)'}
++          </Button>
++        </>
++      }
++    >
++      <div className="flex flex-col gap-3">
++        <div className="flex items-center justify-between">
++          <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
++            Aspect ratio
++          </span>
++          <SegmentedTabs options={RATIO_OPTIONS} value={ratio} onValueChange={(v) => setRatio(v as CarouselRatio)} />
++        </div>
++
++        <div className="flex max-h-[360px] flex-col gap-2 overflow-y-auto" style={{ paddingRight: 2 }}>
++          {slides.length === 0 ? (
++            <div
++              className="text-center"
++              style={{ padding: '24px 0', fontSize: 12, color: 'var(--ink-muted)' }}
++            >
++              No slides yet — add one to get started.
++            </div>
++          ) : (
++            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
++              <SortableContext
++                items={slides.map((_, i) => i)}
++                strategy={verticalListSortingStrategy}
++              >
++                {slides.map((slide, i) => (
++                  <SortableSlideRow
++                    key={i}
++                    slide={slide}
++                    index={i}
++                    total={slides.length}
++                    ratio={ratio}
++                    brand={brand}
++                    onChange={(patch) => setSlide(i, patch)}
++                    onRemove={() => removeSlide(i)}
++                  />
++                ))}
++              </SortableContext>
++            </DndContext>
++          )}
++        </div>
++
++        <button
++          type="button"
++          onClick={() => addSlide()}
++          className="text-center transition-colors duration-150"
++          style={{
++            padding: '9px 12px',
++            borderRadius: 10,
++            border: '1px dashed var(--ink-faint)',
++            fontSize: 12,
++            color: 'var(--ink-muted)',
++          }}
++        >
++          + Add slide
++        </button>
++      </div>
++    </Modal>
++  );
++}
++
++export default CarouselEditor;
+diff --git a/components/studio/PreviewPanel.tsx b/components/studio/PreviewPanel.tsx
+index 38d9f72..57ee5a6 100644
+--- a/components/studio/PreviewPanel.tsx
++++ b/components/studio/PreviewPanel.tsx
+@@ -4,16 +4,17 @@ import * as React from 'react';
+ import { useStudioStore } from '@/lib/store/studioStore';
+ import { useAppStore } from '@/lib/store/appStore';
+ import { useBusinessStore } from '@/lib/store/businessStore';
+ import { SEED } from '@/lib/seed';
+ import type { BizId } from '@/lib/seed/types';
+ import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
+ import type { StoryFrame, VideoScript } from '@/lib/packages/types';
+ import { Button, Modal, SegmentedTabs } from '@/components/ui';
++import { CarouselEditor } from '@/components/carousel/CarouselEditor';
+ import { Instagram } from './previews/Instagram';
+ import { LinkedIn } from './previews/LinkedIn';
+ import { XPost } from './previews/XPost';
+ import { Vertical } from './previews/Vertical';
+ import { Facebook } from './previews/Facebook';
+ import { PhoneFrame } from './previews/PhoneFrame';
+ 
+ interface ScheduleSlot {
+@@ -190,32 +191,34 @@ export function PreviewPanel() {
+   const imgRatio = useStudioStore((s) => s.imgRatio);
+   const imgGen = useStudioStore((s) => s.imgGen);
+   const imgUrl = useStudioStore((s) => s.imgUrl);
+   const generated = useStudioStore((s) => s.generated);
+   const plats = useStudioStore((s) => s.plats);
+   const format = useStudioStore((s) => s.format);
+   const video = useStudioStore((s) => s.video);
+   const frames = useStudioStore((s) => s.frames);
++  const slides = useStudioStore((s) => s.slides);
+ 
+   const setPreview = useStudioStore((s) => s.setPreview);
+   const saveDraft = useStudioStore((s) => s.saveDraft);
+   const sendForApproval = useStudioStore((s) => s.sendForApproval);
+   const schedule = useStudioStore((s) => s.schedule);
+   const publishNow = useStudioStore((s) => s.publishNow);
+   const exportPackage = useStudioStore((s) => s.exportPackage);
+   const imgPersisting = useStudioStore((s) => s.imgPersisting);
+ 
+   const showToast = useAppStore((s) => s.showToast);
+ 
+   const [modalOpen, setModalOpen] = React.useState(false);
+   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
+   const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
+   const [customDateTime, setCustomDateTime] = React.useState('');
+   const [previewTab, setPreviewTab] = React.useState<'caption' | 'script'>('caption');
++  const [carouselOpen, setCarouselOpen] = React.useState(false);
+   const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
+ 
+   const business = useBusinessStore((s) => s.businesses[biz as BizId]);
+   const platform = SEED.platforms.find((p) => p.id === preview);
+ 
+   const rawCaption = captionLive || caption;
+   const displayCaption = rawCaption || 'Your caption appears here after you generate.';
+ 
+@@ -437,16 +440,33 @@ export function PreviewPanel() {
+             type="button"
+             onClick={handleAddToCampaign}
+             className="ml-auto shrink-0 font-semibold text-[var(--accent)] hover:opacity-80"
+           >
+             + Campaign
+           </button>
+         </div>
+ 
++        {slides.length > 0 ? (
++          <button
++            type="button"
++            onClick={() => setCarouselOpen(true)}
++            className="text-center font-semibold transition-colors duration-150"
++            style={{
++              padding: 9,
++              borderRadius: 11,
++              fontSize: 12,
++              color: 'var(--accent)',
++              border: '1px solid rgba(11,126,133,.4)',
++            }}
++          >
++            Edit carousel ({slides.length} slides)
++          </button>
++        ) : null}
++
+         <div className="grid grid-cols-2 gap-[7px]">
+           <button
+             type="button"
+             onClick={handleExport}
+             disabled={imgPersisting}
+             className="text-center font-semibold transition-colors duration-150 disabled:opacity-60"
+             style={{
+               padding: 9,
+@@ -634,13 +654,25 @@ export function PreviewPanel() {
+                 }}
+               >
+                 Pick a custom date &amp; time…
+               </button>
+             )}
+           </div>
+         </div>
+       </Modal>
++
++      {/* Carousel editor */}
++      <CarouselEditor
++        open={carouselOpen}
++        onOpenChange={setCarouselOpen}
++        brand={{
++          name: business?.name || biz || 'Brand',
++          short: business?.short || biz || 'BR',
++          color: business?.color || '#0b7e85',
++          colors: business?.colors,
++        }}
++      />
+     </div>
+   );
+ }
+ 
+ export default PreviewPanel;
+diff --git a/lib/carousel/render.ts b/lib/carousel/render.ts
+new file mode 100644
+index 0000000..e95a122
+--- /dev/null
++++ b/lib/carousel/render.ts
+@@ -0,0 +1,162 @@
++/**
++ * Client-only canvas renderer that turns a package's carousel `slides[]`
++ * into a downloadable `.zip` of slide PNGs. Not unit tested (canvas is not
++ * available in the vitest/node environment) — the text layout it depends on
++ * (`wrapText`) is tested in `lib/carousel/text.test.ts`.
++ */
++import type { CarouselSlide } from '@/lib/packages/types';
++import { buildZip } from '@/lib/export/zip';
++import { wrapText } from '@/lib/carousel/text';
++
++export type CarouselRatio = '1:1' | '4:5' | '9:16';
++
++export const RATIO_DIMS: Record<CarouselRatio, { w: number; h: number }> = {
++  '1:1': { w: 1080, h: 1080 },
++  '4:5': { w: 1080, h: 1350 },
++  '9:16': { w: 1080, h: 1920 },
++};
++
++export interface RenderBrand {
++  name: string;
++  short: string;
++  color: string;
++  colors?: string[];
++}
++
++export interface RenderSlidesToZipArgs {
++  slides: CarouselSlide[];
++  ratio: CarouselRatio;
++  brand: RenderBrand;
++}
++
++/** Pads a hex color's shorthand form and clamps malformed input to a safe default. */
++function normalizeHex(color: string | undefined): string {
++  if (!color) return '#0b7e85';
++  let c = color.trim();
++  if (!c.startsWith('#')) return '#0b7e85';
++  if (c.length === 4) {
++    c = `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}`;
++  }
++  return /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#0b7e85';
++}
++
++/** Relative luminance → pick black or white text for contrast against `hex`. */
++function contrastText(hex: string): string {
++  const h = normalizeHex(hex);
++  const r = parseInt(h.slice(1, 3), 16);
++  const g = parseInt(h.slice(3, 5), 16);
++  const b = parseInt(h.slice(5, 7), 16);
++  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
++  return luminance > 0.6 ? '#0b0f10' : '#ffffff';
++}
++
++function drawSlide(
++  canvas: HTMLCanvasElement,
++  slide: CarouselSlide,
++  slideNumber: number,
++  total: number,
++  brand: RenderBrand
++): void {
++  const ctx = canvas.getContext('2d');
++  if (!ctx) return;
++  const { width, height } = canvas;
++  const padding = Math.round(width * 0.08);
++
++  const bg1 = normalizeHex(brand.colors?.[0] ?? brand.color);
++  const bg2 = normalizeHex(brand.colors?.[1] ?? brand.colors?.[0] ?? brand.color);
++  const gradient = ctx.createLinearGradient(0, 0, width, height);
++  gradient.addColorStop(0, bg1);
++  gradient.addColorStop(1, bg2);
++  ctx.fillStyle = gradient;
++  ctx.fillRect(0, 0, width, height);
++
++  const textColor = contrastText(bg1);
++  ctx.fillStyle = textColor;
++  ctx.textBaseline = 'alphabetic';
++
++  const contentWidth = width - padding * 2;
++  let cursorY = padding + width * 0.06;
++
++  // Headline — large bold weight.
++  const headlineSize = Math.round(width * 0.075);
++  ctx.font = `700 ${headlineSize}px Arial, sans-serif`;
++  const headlineCharsPerLine = Math.max(6, Math.floor(contentWidth / (headlineSize * 0.56)));
++  const headlineLines = wrapText(slide.headline || '', headlineCharsPerLine);
++  for (const line of headlineLines) {
++    cursorY += headlineSize;
++    ctx.fillText(line, padding, cursorY);
++  }
++
++  // Body — regular weight, below the headline.
++  const bodySize = Math.round(width * 0.036);
++  ctx.font = `400 ${bodySize}px Arial, sans-serif`;
++  cursorY += bodySize * 1.2;
++  const bodyCharsPerLine = Math.max(10, Math.floor(contentWidth / (bodySize * 0.52)));
++  const bodyLines = wrapText(slide.body || '', bodyCharsPerLine);
++  for (const line of bodyLines) {
++    cursorY += bodySize * 1.4;
++    if (cursorY > height - padding) break;
++    ctx.fillText(line, padding, cursorY);
++  }
++
++  // Slide index badge, e.g. "1/5" — small, bottom-right.
++  const badgeSize = Math.round(width * 0.028);
++  ctx.font = `600 ${badgeSize}px Arial, sans-serif`;
++  ctx.globalAlpha = 0.82;
++  const badgeText = `${slideNumber}/${total}`;
++  const badgeMetrics = ctx.measureText(badgeText);
++  ctx.fillText(badgeText, width - padding - badgeMetrics.width, height - padding);
++  ctx.globalAlpha = 1;
++
++  // Brand mark — small, bottom-left.
++  ctx.font = `600 ${badgeSize}px Arial, sans-serif`;
++  ctx.globalAlpha = 0.82;
++  ctx.fillText((brand.short || brand.name || '').toUpperCase(), padding, height - padding);
++  ctx.globalAlpha = 1;
++}
++
++function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
++  return new Promise((resolve, reject) => {
++    canvas.toBlob((blob) => {
++      if (!blob) {
++        reject(new Error('Canvas toBlob returned null'));
++        return;
++      }
++      blob
++        .arrayBuffer()
++        .then((buf) => resolve(new Uint8Array(buf)))
++        .catch(reject);
++    }, 'image/png');
++  });
++}
++
++/**
++ * Renders every slide to a PNG on an offscreen canvas and bundles the
++ * results into a `.zip` (via `buildZip`) as `slide-01.png`, `slide-02.png`, …
++ * Browser-only — throws if called where `document` is unavailable.
++ */
++export async function renderSlidesToZip({
++  slides,
++  ratio,
++  brand,
++}: RenderSlidesToZipArgs): Promise<Uint8Array> {
++  if (typeof document === 'undefined') {
++    throw new Error('renderSlidesToZip can only run in the browser');
++  }
++
++  const dims = RATIO_DIMS[ratio];
++  const total = slides.length;
++  const entries: { name: string; data: Uint8Array }[] = [];
++
++  for (let i = 0; i < total; i += 1) {
++    const canvas = document.createElement('canvas');
++    canvas.width = dims.w;
++    canvas.height = dims.h;
++    drawSlide(canvas, slides[i], i + 1, total, brand);
++    const data = await canvasToPngBytes(canvas);
++    const name = `slide-${String(i + 1).padStart(2, '0')}.png`;
++    entries.push({ name, data });
++  }
++
++  return buildZip(entries);
++}
+diff --git a/lib/carousel/text.test.ts b/lib/carousel/text.test.ts
+new file mode 100644
+index 0000000..e75ba65
+--- /dev/null
++++ b/lib/carousel/text.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from 'vitest';
++import { wrapText } from '@/lib/carousel/text';
++
++describe('wrapText', () => {
++  it('wraps on spaces without exceeding the limit', () => {
++    const lines = wrapText('the quick brown fox jumps over the lazy dog', 12);
++    expect(lines.length).toBeGreaterThan(1);
++    for (const line of lines) {
++      expect(line.length).toBeLessThanOrEqual(12);
++    }
++  });
++
++  it('hard-breaks a single word longer than the limit', () => {
++    const longWord = 'supercalifragilisticexpialidocious';
++    const lines = wrapText(longWord, 10);
++    expect(lines.length).toBeGreaterThan(1);
++    for (const line of lines) {
++      expect(line.length).toBeLessThanOrEqual(10);
++    }
++    // Rejoining the hard-broken chunks reconstructs the original word.
++    expect(lines.join('')).toBe(longWord);
++  });
++
++  it('returns an empty array for empty input', () => {
++    expect(wrapText('', 10)).toEqual([]);
++  });
++
++  it('returns an empty array for whitespace-only input', () => {
++    expect(wrapText('   \n\t  ', 10)).toEqual([]);
++  });
++
++  it('preserves word order', () => {
++    const text = 'alpha beta gamma delta epsilon zeta';
++    const lines = wrapText(text, 15);
++    const words = lines.join(' ').split(/\s+/).filter(Boolean);
++    expect(words).toEqual(text.split(' '));
++  });
++
++  it('never exceeds maxCharsPerLine for mixed short and long words', () => {
++    const text = 'short words then a veryveryveryveryverylongwordindeed then more';
++    const lines = wrapText(text, 10);
++    for (const line of lines) {
++      expect(line.length).toBeLessThanOrEqual(10);
++    }
++  });
++});
+diff --git a/lib/carousel/text.ts b/lib/carousel/text.ts
+new file mode 100644
+index 0000000..da82c61
+--- /dev/null
++++ b/lib/carousel/text.ts
+@@ -0,0 +1,47 @@
++/**
++ * Pure text-wrapping core for the carousel renderer. No DOM/canvas
++ * dependency so it can be unit tested directly (canvas rendering in
++ * `lib/carousel/render.ts` calls this to lay out slide body copy).
++ */
++
++/**
++ * Word-wrap `text` to lines of at most `maxCharsPerLine`; hard-breaks words
++ * longer than the limit. Empty or whitespace-only input returns `[]`.
++ */
++export function wrapText(text: string, maxCharsPerLine: number): string[] {
++  const trimmed = text.trim();
++  if (!trimmed) return [];
++
++  const limit = Math.max(1, Math.floor(maxCharsPerLine));
++  const words = trimmed.split(/\s+/);
++  const lines: string[] = [];
++  let current = '';
++
++  for (const word of words) {
++    if (word.length > limit) {
++      // Flush whatever we were building, then hard-break this long word.
++      if (current) {
++        lines.push(current);
++        current = '';
++      }
++      let remaining = word;
++      while (remaining.length > limit) {
++        lines.push(remaining.slice(0, limit));
++        remaining = remaining.slice(limit);
++      }
++      current = remaining;
++      continue;
++    }
++
++    const candidate = current ? `${current} ${word}` : word;
++    if (candidate.length <= limit) {
++      current = candidate;
++    } else {
++      lines.push(current);
++      current = word;
++    }
++  }
++
++  if (current) lines.push(current);
++  return lines;
++}
+diff --git a/lib/store/studioStore.ts b/lib/store/studioStore.ts
+index 9828b8a..143f161 100644
+--- a/lib/store/studioStore.ts
++++ b/lib/store/studioStore.ts
+@@ -150,16 +150,19 @@ export interface StudioState {
+   editCaption: (text: string) => void;
+   setPreview: (k: string) => void;
+   setRatio: (r: string) => void;
+   genImage: () => Promise<void>;
+   selectImageVariant: (index: number) => void;
+   attachMedia: (media: SeedMedia) => void;
+   removeAttachment: (index: number) => void;
+   setSlide: (index: number, patch: Partial<CarouselSlide>) => void;
++  addSlide: () => void;
++  removeSlide: (index: number) => void;
++  moveSlide: (from: number, to: number) => void;
+   loadStudio: (
+     partial: Partial<Omit<StudioState, 'generate'>> & {
+       generate?: boolean;
+       editingPostId?: string | null;
+     }
+   ) => void;
+   saveDraft: () => Promise<void>;
+   sendForApproval: () => Promise<void>;
+@@ -785,16 +788,48 @@ export const useStudioStore = create<StudioState>((set, getState) => ({
+   },
+ 
+   setSlide: (index, patch) => {
+     set((s) => ({
+       slides: s.slides.map((slide, i) => (i === index ? { ...slide, ...patch } : slide)),
+     }));
+   },
+ 
++  addSlide: () => {
++    set((s) => ({
++      slides: [...s.slides, { index: s.slides.length, headline: '', body: '' }],
++    }));
++  },
++
++  removeSlide: (index) => {
++    set((s) => ({
++      slides: s.slides
++        .filter((_, i) => i !== index)
++        .map((slide, i) => ({ ...slide, index: i })),
++    }));
++  },
++
++  moveSlide: (from, to) => {
++    set((s) => {
++      if (
++        from === to ||
++        from < 0 ||
++        to < 0 ||
++        from >= s.slides.length ||
++        to >= s.slides.length
++      ) {
++        return s;
++      }
++      const next = [...s.slides];
++      const [moved] = next.splice(from, 1);
++      next.splice(to, 0, moved);
++      return { slides: next.map((slide, i) => ({ ...slide, index: i })) };
++    });
++  },
++
+   ensureDurableImage: async () => {
+     const s = getState();
+     if (!s.imgUrl) return undefined;
+     if (s.imgUrl.startsWith('http')) return s.imgUrl;
+     if (pendingImageUpload) {
+       useAppStore.getState().showToast('Saving image…');
+       const url = await pendingImageUpload;
+       pendingImageUpload = null;

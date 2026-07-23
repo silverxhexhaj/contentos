@@ -1,0 +1,990 @@
+=== COMMITS ===
+5c0f034 Add gated Stripe billing + Billing & Usage page
+
+=== STAT ===
+ app/(app)/billing/page.tsx           | 192 +++++++++++++++++++++++++++++++++++
+ app/api/billing/checkout/route.ts    |  34 +++++++
+ app/api/billing/usage/route.ts       |  31 ++++++
+ app/api/billing/webhook/route.ts     | 124 ++++++++++++++++++++++
+ components/shell/navItems.ts         |   1 +
+ docs/billing-setup.md                |  70 +++++++++++++
+ lib/billing/stripe.test.ts           | 117 +++++++++++++++++++++
+ lib/billing/stripe.ts                | 111 ++++++++++++++++++++
+ lib/billing/usage.test.ts            |  45 ++++++++
+ lib/billing/usage.ts                 | 132 ++++++++++++++++++++++++
+ supabase/migrations/0011_billing.sql |  36 +++++++
+ 11 files changed, 893 insertions(+)
+
+=== DIFF ===
+diff --git a/app/(app)/billing/page.tsx b/app/(app)/billing/page.tsx
+new file mode 100644
+index 0000000..125b3ca
+--- /dev/null
++++ b/app/(app)/billing/page.tsx
+@@ -0,0 +1,192 @@
++'use client';
++
++import { useCallback, useEffect, useState } from 'react';
++import { Card, Eyebrow, Button } from '@/components/ui';
++import { useAppStore } from '@/lib/store/appStore';
++import { formatUsd, planLabel } from '@/lib/billing/usage';
++
++interface UsagePayload {
++  plan: string;
++  status: string;
++  spendUsd30d: number;
++  requests30d: number;
++  generations30d: number;
++  billingConfigured: boolean;
++}
++
++const EMPTY: UsagePayload = {
++  plan: 'free',
++  status: 'inactive',
++  spendUsd30d: 0,
++  requests30d: 0,
++  generations30d: 0,
++  billingConfigured: false,
++};
++
++function statusLabel(status: string): string {
++  if (!status || status === 'inactive') return 'No active subscription';
++  return status.charAt(0).toUpperCase() + status.slice(1);
++}
++
++export default function BillingPage() {
++  const showToast = useAppStore((s) => s.showToast);
++  const [data, setData] = useState<UsagePayload | null>(null);
++  const [loading, setLoading] = useState(true);
++  const [upgrading, setUpgrading] = useState(false);
++
++  const load = useCallback(async () => {
++    try {
++      const res = await fetch('/api/billing/usage', { cache: 'no-store' });
++      if (!res.ok) throw new Error('failed');
++      setData((await res.json()) as UsagePayload);
++    } catch {
++      setData(EMPTY);
++      showToast('Could not load billing');
++    } finally {
++      setLoading(false);
++    }
++  }, [showToast]);
++
++  useEffect(() => {
++    void (async () => {
++      await load();
++    })();
++  }, [load]);
++
++  const onUpgrade = useCallback(async () => {
++    setUpgrading(true);
++    try {
++      const res = await fetch('/api/billing/checkout', { method: 'POST' });
++      const payload = (await res.json().catch(() => ({}))) as {
++        url?: string;
++        error?: string;
++      };
++      if (res.ok && payload.url) {
++        window.location.href = payload.url;
++        return;
++      }
++      if (payload.error === 'unavailable') {
++        showToast("Billing isn't configured yet");
++      } else {
++        showToast('Could not start checkout');
++      }
++    } catch {
++      showToast('Could not start checkout');
++    } finally {
++      setUpgrading(false);
++    }
++  }, [showToast]);
++
++  const view = data ?? EMPTY;
++  const isPro = view.plan === 'pro';
++
++  return (
++    <div
++      style={{
++        maxWidth: 1180,
++        margin: '0 auto',
++        padding: '20px 32px 48px',
++        display: 'flex',
++        flexDirection: 'column',
++        gap: 14,
++      }}
++    >
++      <div className="flex items-center" style={{ gap: 12, flexWrap: 'wrap' }}>
++        <span style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em' }}>
++          Billing &amp; Usage
++        </span>
++        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Last 30 days</span>
++      </div>
++
++      {/* Plan header */}
++      <Card style={{ borderRadius: 18, padding: '18px 20px' }}>
++        <div
++          className="flex items-center"
++          style={{ gap: 12, flexWrap: 'wrap', justifyContent: 'space-between' }}
++        >
++          <div>
++            <Eyebrow>Current plan</Eyebrow>
++            <div
++              style={{
++                fontSize: 22,
++                fontWeight: 600,
++                letterSpacing: '-0.02em',
++                marginTop: 4,
++                display: 'flex',
++                alignItems: 'center',
++                gap: 8,
++              }}
++            >
++              {planLabel(view.plan)}
++              {isPro && (
++                <span
++                  style={{
++                    fontSize: 10,
++                    fontWeight: 600,
++                    padding: '2px 8px',
++                    borderRadius: 999,
++                    background: 'var(--success, #2f9e63)',
++                    color: '#fff',
++                    letterSpacing: '0.02em',
++                  }}
++                >
++                  ACTIVE
++                </span>
++              )}
++            </div>
++            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
++              {statusLabel(view.status)}
++            </div>
++          </div>
++          {!isPro && (
++            <Button onClick={onUpgrade} disabled={loading || upgrading}>
++              {upgrading ? 'Starting…' : 'Upgrade to Pro'}
++            </Button>
++          )}
++        </div>
++      </Card>
++
++      {/* Usage tiles */}
++      <div className="grid" style={{ gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
++        <Card>
++          <Eyebrow>AI spend</Eyebrow>
++          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
++            {formatUsd(view.spendUsd30d)}
++          </div>
++          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
++            Estimated, last 30 days
++          </div>
++        </Card>
++        <Card>
++          <Eyebrow>AI requests</Eyebrow>
++          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
++            {view.requests30d}
++          </div>
++          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
++            Across all AI features
++          </div>
++        </Card>
++        <Card>
++          <Eyebrow>Generations</Eyebrow>
++          <div style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em', marginTop: 4 }}>
++            {view.generations30d}
++          </div>
++          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 3 }}>
++            Content pipeline runs
++          </div>
++        </Card>
++      </div>
++
++      {!view.billingConfigured && (
++        <Card style={{ borderRadius: 18, padding: '16px 18px' }}>
++          <Eyebrow>Note</Eyebrow>
++          <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 8, lineHeight: 1.5 }}>
++            Billing isn&apos;t configured yet. Usage above is tracked from your local activity;
++            paid plans and the Upgrade button activate once Stripe is connected (see
++            docs/billing-setup.md).
++          </p>
++        </Card>
++      )}
++    </div>
++  );
++}
+diff --git a/app/api/billing/checkout/route.ts b/app/api/billing/checkout/route.ts
+new file mode 100644
+index 0000000..888aa2f
+--- /dev/null
++++ b/app/api/billing/checkout/route.ts
+@@ -0,0 +1,34 @@
++import { NextResponse } from 'next/server';
++import { requireUser } from '@/lib/auth/requireUser';
++import { createCheckoutSession } from '@/lib/billing/stripe';
++
++// Uses STRIPE_SECRET_KEY via fetch to Stripe REST — keep off the edge runtime.
++export const runtime = 'nodejs';
++
++/**
++ * POST → start a Stripe Checkout Session for the authenticated user.
++ * The user id is taken from the session (never the request body) so nobody can
++ * check out on another account. Returns `{ url }` on success, or
++ * `{ error: 'unavailable' }` (402) when Stripe isn't configured.
++ */
++export async function POST() {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { user } = auth;
++
++  const result = await createCheckoutSession({
++    userId: user.id,
++    email: user.email,
++  });
++
++  if ('url' in result) {
++    return NextResponse.json({ url: result.url });
++  }
++
++  if (result.error === 'unavailable') {
++    return NextResponse.json({ error: 'unavailable' }, { status: 402 });
++  }
++  return NextResponse.json({ error: 'failed' }, { status: 502 });
++}
+diff --git a/app/api/billing/usage/route.ts b/app/api/billing/usage/route.ts
+new file mode 100644
+index 0000000..3cc85bd
+--- /dev/null
++++ b/app/api/billing/usage/route.ts
+@@ -0,0 +1,31 @@
++import { NextResponse } from 'next/server';
++import { requireUser } from '@/lib/auth/requireUser';
++import { getUsageSummary } from '@/lib/billing/usage';
++import { hasStripe } from '@/lib/billing/stripe';
++
++// getUsageSummary reads Supabase server-side; keep on the Node runtime.
++export const runtime = 'nodejs';
++
++/** GET → 30-day usage summary + plan/status for the Billing & Usage page. */
++export async function GET() {
++  const auth = await requireUser();
++  if (!auth) {
++    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
++  }
++  const { supabase, user } = auth;
++
++  try {
++    const summary = await getUsageSummary(supabase, user.id);
++    return NextResponse.json({ ...summary, billingConfigured: hasStripe() });
++  } catch {
++    // Degrade to zeros rather than 500 — the page should always render.
++    return NextResponse.json({
++      plan: 'free',
++      status: 'inactive',
++      spendUsd30d: 0,
++      requests30d: 0,
++      generations30d: 0,
++      billingConfigured: hasStripe(),
++    });
++  }
++}
+diff --git a/app/api/billing/webhook/route.ts b/app/api/billing/webhook/route.ts
+new file mode 100644
+index 0000000..956a7f7
+--- /dev/null
++++ b/app/api/billing/webhook/route.ts
+@@ -0,0 +1,124 @@
++import { NextResponse } from 'next/server';
++import { createServiceClient } from '@/lib/db/supabase';
++import { verifyStripeSignature } from '@/lib/billing/stripe';
++
++// node:crypto (signature verify) + service-role client — Node runtime only.
++export const runtime = 'nodejs';
++
++/** Stripe subscription statuses that count as an active paid ("pro") plan. */
++const ACTIVE_STATUSES = new Set(['active', 'trialing', 'past_due']);
++
++interface StripeCheckoutSession {
++  client_reference_id?: string | null;
++  customer?: string | null;
++  subscription?: string | null;
++  status?: string | null;
++}
++
++interface StripeSubscription {
++  id?: string | null;
++  customer?: string | null;
++  status?: string | null;
++  current_period_end?: number | null;
++}
++
++interface StripeEvent {
++  type?: string;
++  data?: { object?: StripeCheckoutSession & StripeSubscription };
++}
++
++/** Convert a Stripe unix timestamp (seconds) to an ISO string, or null. */
++function toIso(unixSeconds: number | null | undefined): string | null {
++  if (typeof unixSeconds !== 'number' || !Number.isFinite(unixSeconds)) return null;
++  return new Date(unixSeconds * 1000).toISOString();
++}
++
++/**
++ * POST → Stripe webhook receiver.
++ *
++ * Reads the raw body (required for signature verification), rejects unsigned /
++ * tampered requests, then mirrors subscription state into the `subscription`
++ * table via the service-role client (which bypasses the table's read-only RLS).
++ * Never logs the payload.
++ */
++export async function POST(req: Request) {
++  const secret = process.env.STRIPE_WEBHOOK_SECRET;
++  if (!secret) {
++    return NextResponse.json({ error: 'unavailable' }, { status: 503 });
++  }
++
++  const payload = await req.text();
++  const sigHeader = req.headers.get('stripe-signature') ?? '';
++
++  if (!verifyStripeSignature(payload, sigHeader, secret)) {
++    return NextResponse.json({ error: 'invalid signature' }, { status: 400 });
++  }
++
++  let event: StripeEvent;
++  try {
++    event = JSON.parse(payload) as StripeEvent;
++  } catch {
++    return NextResponse.json({ error: 'invalid payload' }, { status: 400 });
++  }
++
++  const object = event.data?.object;
++  if (!object) {
++    return NextResponse.json({ received: true });
++  }
++
++  const supabase = createServiceClient();
++
++  try {
++    switch (event.type) {
++      case 'checkout.session.completed': {
++        const userId = object.client_reference_id;
++        if (userId) {
++          await supabase.from('subscription').upsert(
++            {
++              user_id: userId,
++              plan: 'pro',
++              status: 'active',
++              stripe_customer_id: object.customer ?? null,
++              stripe_subscription_id: object.subscription ?? null,
++              updated_at: new Date().toISOString(),
++            },
++            { onConflict: 'user_id' }
++          );
++        }
++        break;
++      }
++
++      case 'customer.subscription.updated':
++      case 'customer.subscription.deleted': {
++        // These events don't carry client_reference_id — map by customer id.
++        const customerId = object.customer;
++        if (customerId) {
++          const status = object.status ?? '';
++          const isDeleted = event.type === 'customer.subscription.deleted';
++          const plan = !isDeleted && ACTIVE_STATUSES.has(status) ? 'pro' : 'free';
++          await supabase
++            .from('subscription')
++            .update({
++              plan,
++              status: isDeleted ? 'canceled' : status || 'inactive',
++              stripe_subscription_id: object.id ?? null,
++              current_period_end: toIso(object.current_period_end),
++              updated_at: new Date().toISOString(),
++            })
++            .eq('stripe_customer_id', customerId);
++        }
++        break;
++      }
++
++      default:
++        // Unhandled event types are acknowledged so Stripe stops retrying.
++        break;
++    }
++  } catch {
++    // Swallow DB errors (e.g. migration 0011 not applied) — acknowledge receipt
++    // so Stripe doesn't hammer retries; nothing sensitive is logged.
++    return NextResponse.json({ received: true });
++  }
++
++  return NextResponse.json({ received: true });
++}
+diff --git a/components/shell/navItems.ts b/components/shell/navItems.ts
+index c5075bf..f6c4265 100644
+--- a/components/shell/navItems.ts
++++ b/components/shell/navItems.ts
+@@ -7,14 +7,15 @@ export type NavItem = {
+ 
+ export const NAV_ITEMS: NavItem[] = [
+   { id: 'home', label: 'Home', href: '/home', d: 'M2.5 7.3 L8 2.8 L13.5 7.3 V13.2 H2.5 Z' },
+   { id: 'create', label: 'Create', href: '/create', d: 'M8 2.2 a5.8 5.8 0 1 0 0 11.6 a5.8 5.8 0 1 0 0 -11.6 M8 5.6 V10.4 M5.6 8 H10.4' },
+   { id: 'content', label: 'Content', href: '/content', d: 'M3 4.6 H13 M3 8 H13 M3 11.4 H9.4' },
+   { id: 'calendar', label: 'Calendar', href: '/calendar', d: 'M2.8 4 H13.2 V13.2 H2.8 Z M2.8 7 H13.2 M5.5 2.2 V4.8 M10.5 2.2 V4.8' },
+   { id: 'ideas', label: 'Ideas', href: '/ideas', d: 'M8 2.2 a4 4 0 0 1 2.4 7.2 c-.5.4-.9 1-.9 1.6 H6.5 c0-.6-.4-1.2-.9-1.6 A4 4 0 0 1 8 2.2 Z M6.6 13.4 H9.4' },
+   { id: 'skills', label: 'AI Skills', href: '/skills', d: 'M8 1.8 L9.5 6.5 L14.2 8 L9.5 9.5 L8 14.2 L6.5 9.5 L1.8 8 L6.5 6.5 Z' },
+   { id: 'media', label: 'Media Library', href: '/media', d: 'M2.6 3.6 H13.4 V12.4 H2.6 Z M5.6 6.6 a1 1 0 1 0 0 -0.01 M4.2 12 L9 8.4 L13.4 12.2' },
+   { id: 'analytics', label: 'Analytics', href: '/analytics', d: 'M3.4 13 V8.8 M8 13 V4.6 M12.6 13 V7.4' },
++  { id: 'billing', label: 'Billing', href: '/billing', d: 'M2.4 4.4 H13.6 V11.6 H2.4 Z M2.4 6.8 H13.6 M4.6 9.4 H7.4' },
+   { id: 'rituals', label: 'Rituals', href: '/rituals', d: 'M8 1.6 a6.4 6.4 0 1 0 0 12.8 a6.4 6.4 0 1 0 0 -12.8 M8 4.4 V8 L10.4 9.6' },
+   { id: 'businesses', label: 'Businesses', href: '/businesses', d: 'M2.6 2.6 H7 V7 H2.6 Z M9 2.6 H13.4 V7 H9 Z M2.6 9 H7 V13.4 H2.6 Z M9 9 H13.4 V13.4 H9 Z' },
+   { id: 'settings', label: 'Brand Settings', href: '/settings', d: 'M2.6 5 H13.4 M2.6 11 H13.4 M6 3.2 V6.8 M10 9.2 V12.8' },
+ ];
+diff --git a/docs/billing-setup.md b/docs/billing-setup.md
+new file mode 100644
+index 0000000..1eb3f5a
+--- /dev/null
++++ b/docs/billing-setup.md
+@@ -0,0 +1,70 @@
++# Billing & Usage (Stripe)
++
++The **Billing** page (`/billing`) shows the signed-in user's plan plus a 30-day
++usage summary. The usage tiles always work — they read data the app already
++records locally (`ai_usage_daily`, `generation_run`). Paid plans and the
++**Upgrade** button are **gated behind Stripe env vars**: until they're set, the
++checkout endpoint reports `unavailable` and the page shows a "Billing isn't
++configured yet" note, but usage still renders.
++
++No new npm dependency is used — the Stripe Checkout Session is created with a
++plain `fetch` to the Stripe REST API (`lib/billing/stripe.ts`), and webhook
++signatures are verified with `node:crypto` (constant-time HMAC-SHA256, Stripe's
++documented `t=<ts>,v1=<sig>` scheme). Secrets and webhook payloads are never
++logged.
++
++## Environment variables
++
++| Var | Purpose |
++| --- | --- |
++| `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_…` / `sk_test_…`). Used server-side as the Bearer token for the Checkout Session REST call. |
++| `STRIPE_PRICE_ID` | The recurring Price to subscribe the user to (`price_…`). |
++| `STRIPE_WEBHOOK_SECRET` | Signing secret for the webhook endpoint (`whsec_…`). Required to accept webhook events. |
++| `APP_URL` | Public base URL (e.g. `https://app.example.com`) — used to build the checkout `success_url` / `cancel_url`. Defaults to `http://localhost:3000`. |
++
++Gating rules:
++
++- **`STRIPE_SECRET_KEY` + `STRIPE_PRICE_ID` unset** → `hasStripe()` is `false`.
++  `POST /api/billing/checkout` returns `{ "error": "unavailable" }` (`402`) and
++  the Upgrade button shows "Billing isn't configured yet". The rest of the page
++  (usage tiles, plan header) still works from local data.
++- **`STRIPE_WEBHOOK_SECRET` unset** → `POST /api/billing/webhook` returns
++  `{ "error": "unavailable" }` (`503`). No subscription state can change until
++  it's set.
++- **All set** → checkout + webhook are live.
++
++## Webhook endpoint
++
++Register this endpoint in the Stripe Dashboard (Developers → Webhooks):
++
++```
++POST https://<APP_URL>/api/billing/webhook
++```
++
++Subscribe it to at least these events:
++
++- `checkout.session.completed` — sets the user's plan to **pro** and stores the
++  Stripe customer / subscription ids. The user is mapped via the
++  `client_reference_id` set on the Checkout Session (the user's id).
++- `customer.subscription.updated` — mirrors the subscription `status` and
++  `current_period_end`; keeps plan **pro** while active/trialing/past_due,
++  otherwise **free**. Mapped by `stripe_customer_id`.
++- `customer.subscription.deleted` — sets the plan back to **free** /
++  `canceled`. Mapped by `stripe_customer_id`.
++
++The endpoint verifies every request's `Stripe-Signature` header before doing
++anything; a missing/tampered signature returns `400`. Handled events return
++`{ "received": true }`.
++
++Copy the endpoint's **Signing secret** into `STRIPE_WEBHOOK_SECRET`.
++
++## Database
++
++Subscription state lives in the `subscription` table (migration
++`0011_billing.sql`): one row per user with `plan`, `status`, the Stripe ids, and
++`current_period_end`. RLS lets a user **read only their own row**; there is no
++insert/update policy for users — writes happen exclusively through the
++service-role webhook, so nobody can self-upgrade by writing the table with their
++own session. Apply it with `supabase db push` (or paste into the SQL editor).
++Until it's applied, the webhook acknowledges receipt without persisting and the
++usage summary falls back to `free` / `inactive`.
+diff --git a/lib/billing/stripe.test.ts b/lib/billing/stripe.test.ts
+new file mode 100644
+index 0000000..0f08c8e
+--- /dev/null
++++ b/lib/billing/stripe.test.ts
+@@ -0,0 +1,117 @@
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { createHmac } from 'node:crypto';
++import { buildCheckoutParams, hasStripe, verifyStripeSignature } from '@/lib/billing/stripe';
++
++const ORIGINAL_ENV = { ...process.env };
++
++function resetEnv() {
++  delete process.env.STRIPE_SECRET_KEY;
++  delete process.env.STRIPE_PRICE_ID;
++  delete process.env.STRIPE_WEBHOOK_SECRET;
++  delete process.env.APP_URL;
++}
++
++beforeEach(resetEnv);
++afterEach(() => {
++  process.env = { ...ORIGINAL_ENV };
++});
++
++describe('hasStripe', () => {
++  it('is false when neither key is set', () => {
++    expect(hasStripe()).toBe(false);
++  });
++
++  it('is false when only the secret key is set', () => {
++    process.env.STRIPE_SECRET_KEY = 'sk_test_123';
++    expect(hasStripe()).toBe(false);
++  });
++
++  it('is false when only the price id is set', () => {
++    process.env.STRIPE_PRICE_ID = 'price_123';
++    expect(hasStripe()).toBe(false);
++  });
++
++  it('is true when both are set', () => {
++    process.env.STRIPE_SECRET_KEY = 'sk_test_123';
++    process.env.STRIPE_PRICE_ID = 'price_123';
++    expect(hasStripe()).toBe(true);
++  });
++});
++
++describe('buildCheckoutParams', () => {
++  beforeEach(() => {
++    process.env.STRIPE_SECRET_KEY = 'sk_test_123';
++    process.env.STRIPE_PRICE_ID = 'price_abc';
++    process.env.APP_URL = 'https://app.example.com';
++  });
++
++  it('encodes subscription mode, price, quantity and client_reference_id', () => {
++    const params = buildCheckoutParams({ userId: 'user-1' });
++    expect(params.get('mode')).toBe('subscription');
++    expect(params.get('line_items[0][price]')).toBe('price_abc');
++    expect(params.get('line_items[0][quantity]')).toBe('1');
++    expect(params.get('client_reference_id')).toBe('user-1');
++  });
++
++  it('includes success and cancel URLs derived from APP_URL', () => {
++    const params = buildCheckoutParams({ userId: 'user-1' });
++    expect(params.get('success_url')).toContain('https://app.example.com');
++    expect(params.get('cancel_url')).toContain('https://app.example.com');
++  });
++
++  it('includes customer_email only when an email is supplied', () => {
++    expect(buildCheckoutParams({ userId: 'u' }).has('customer_email')).toBe(false);
++    const withEmail = buildCheckoutParams({ userId: 'u', email: 'a@b.com' });
++    expect(withEmail.get('customer_email')).toBe('a@b.com');
++  });
++});
++
++describe('verifyStripeSignature', () => {
++  const secret = 'whsec_test_secret';
++  const payload = JSON.stringify({ id: 'evt_1', type: 'checkout.session.completed' });
++  const timestamp = '1700000000';
++
++  function signedHeader(ts: string, body: string): string {
++    const sig = createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
++    return `t=${ts},v1=${sig}`;
++  }
++
++  it('returns true for a correctly computed signature (real HMAC vector)', () => {
++    const header = signedHeader(timestamp, payload);
++    expect(verifyStripeSignature(payload, header, secret)).toBe(true);
++  });
++
++  it('returns false when the signature is tampered', () => {
++    const good = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
++    const tampered = good.slice(0, -1) + (good.endsWith('0') ? '1' : '0');
++    const header = `t=${timestamp},v1=${tampered}`;
++    expect(verifyStripeSignature(payload, header, secret)).toBe(false);
++  });
++
++  it('returns false when the payload has been altered', () => {
++    const header = signedHeader(timestamp, payload);
++    expect(verifyStripeSignature(payload + ' ', header, secret)).toBe(false);
++  });
++
++  it('returns false when signed with a different secret', () => {
++    const header = signedHeader(timestamp, payload);
++    expect(verifyStripeSignature(payload, header, 'whsec_other')).toBe(false);
++  });
++
++  it('returns false for a malformed header (missing v1)', () => {
++    expect(verifyStripeSignature(payload, `t=${timestamp}`, secret)).toBe(false);
++  });
++
++  it('returns false for a malformed header (missing t)', () => {
++    const sig = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
++    expect(verifyStripeSignature(payload, `v1=${sig}`, secret)).toBe(false);
++  });
++
++  it('returns false for an empty header', () => {
++    expect(verifyStripeSignature(payload, '', secret)).toBe(false);
++  });
++
++  it('returns false when v1 is not valid hex of the right length', () => {
++    expect(verifyStripeSignature(payload, `t=${timestamp},v1=nothex`, secret)).toBe(false);
++  });
++});
+diff --git a/lib/billing/stripe.ts b/lib/billing/stripe.ts
+new file mode 100644
+index 0000000..ea1b16b
+--- /dev/null
++++ b/lib/billing/stripe.ts
+@@ -0,0 +1,111 @@
++// Stripe helpers for ContentOS billing.
++//
++// No `stripe` npm dependency — the Checkout Session is created via the Stripe
++// REST API with `fetch`, and webhook signatures are verified with `node:crypto`
++// (constant-time HMAC-SHA256, matching Stripe's documented scheme). Everything
++// degrades gracefully when the Stripe env vars are absent (`hasStripe()` gate).
++//
++// Never logs secrets or full payloads.
++
++import { createHmac, timingSafeEqual } from 'node:crypto';
++
++/** True only when both the secret key and the target price id are configured. */
++export function hasStripe(): boolean {
++  return Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID);
++}
++
++function appUrl(): string {
++  return process.env.APP_URL || 'http://localhost:3000';
++}
++
++/**
++ * Form-encoded params for `POST /v1/checkout/sessions`.
++ * Pure — reads only STRIPE_PRICE_ID + APP_URL from the env, never the body.
++ */
++export function buildCheckoutParams(args: { userId: string; email?: string }): URLSearchParams {
++  const base = appUrl().replace(/\/$/, '');
++  const params = new URLSearchParams();
++  params.set('mode', 'subscription');
++  params.set('line_items[0][price]', process.env.STRIPE_PRICE_ID ?? '');
++  params.set('line_items[0][quantity]', '1');
++  params.set('client_reference_id', args.userId);
++  params.set('success_url', `${base}/billing?checkout=success`);
++  params.set('cancel_url', `${base}/billing?checkout=cancelled`);
++  if (args.email) {
++    params.set('customer_email', args.email);
++  }
++  return params;
++}
++
++/**
++ * Create a Stripe Checkout Session via REST. Returns the hosted checkout URL,
++ * or a typed error: `unavailable` when Stripe isn't configured, `failed` on any
++ * network / non-2xx / malformed response. Never throws.
++ */
++export async function createCheckoutSession(args: {
++  userId: string;
++  email?: string;
++}): Promise<{ url: string } | { error: 'unavailable' | 'failed' }> {
++  if (!hasStripe()) return { error: 'unavailable' };
++
++  try {
++    const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
++      method: 'POST',
++      headers: {
++        Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
++        'Content-Type': 'application/x-www-form-urlencoded',
++      },
++      body: buildCheckoutParams(args).toString(),
++    });
++
++    if (!res.ok) return { error: 'failed' };
++
++    const data = (await res.json()) as { url?: string };
++    if (!data.url) return { error: 'failed' };
++    return { url: data.url };
++  } catch {
++    return { error: 'failed' };
++  }
++}
++
++/**
++ * Verify a Stripe webhook signature.
++ *
++ * Stripe's `Stripe-Signature` header is `t=<timestamp>,v1=<hex-hmac>,...`. The
++ * expected signature is `HMAC-SHA256(secret, "<t>.<payload>")` as hex. Compared
++ * in constant time via `timingSafeEqual` with an explicit length guard.
++ * Returns false on any malformed header rather than throwing.
++ */
++export function verifyStripeSignature(
++  payload: string,
++  sigHeader: string,
++  secret: string
++): boolean {
++  if (!payload || !sigHeader || !secret) return false;
++
++  let timestamp: string | undefined;
++  let v1: string | undefined;
++  for (const part of sigHeader.split(',')) {
++    const eq = part.indexOf('=');
++    if (eq === -1) continue;
++    const key = part.slice(0, eq).trim();
++    const value = part.slice(eq + 1).trim();
++    if (key === 't') timestamp = value;
++    else if (key === 'v1') v1 = value;
++  }
++
++  if (!timestamp || !v1) return false;
++
++  const expected = createHmac('sha256', secret)
++    .update(`${timestamp}.${payload}`)
++    .digest('hex');
++
++  // Length guard: timingSafeEqual throws on unequal-length buffers.
++  if (v1.length !== expected.length) return false;
++
++  try {
++    return timingSafeEqual(Buffer.from(v1, 'hex'), Buffer.from(expected, 'hex'));
++  } catch {
++    return false;
++  }
++}
+diff --git a/lib/billing/usage.test.ts b/lib/billing/usage.test.ts
+new file mode 100644
+index 0000000..7398417
+--- /dev/null
++++ b/lib/billing/usage.test.ts
+@@ -0,0 +1,45 @@
++import { describe, expect, it } from 'vitest';
++import { formatUsd, planLabel } from '@/lib/billing/usage';
++
++describe('formatUsd', () => {
++  it('formats a two-decimal value', () => {
++    expect(formatUsd(1.23)).toBe('$1.23');
++  });
++
++  it('formats zero', () => {
++    expect(formatUsd(0)).toBe('$0.00');
++  });
++
++  it('rounds to two decimals', () => {
++    expect(formatUsd(1.238)).toBe('$1.24');
++    expect(formatUsd(2.349)).toBe('$2.35');
++  });
++
++  it('pads a single-decimal value', () => {
++    expect(formatUsd(3.5)).toBe('$3.50');
++  });
++
++  it('handles larger amounts', () => {
++    expect(formatUsd(1234.5)).toBe('$1234.50');
++  });
++
++  it('treats non-finite or negative input as zero', () => {
++    expect(formatUsd(Number.NaN)).toBe('$0.00');
++    expect(formatUsd(-4)).toBe('$0.00');
++  });
++});
++
++describe('planLabel', () => {
++  it('capitalizes free', () => {
++    expect(planLabel('free')).toBe('Free');
++  });
++
++  it('capitalizes pro', () => {
++    expect(planLabel('pro')).toBe('Pro');
++  });
++
++  it('falls back to Free for unknown/empty input', () => {
++    expect(planLabel('')).toBe('Free');
++    expect(planLabel('mystery')).toBe('Mystery');
++  });
++});
+diff --git a/lib/billing/usage.ts b/lib/billing/usage.ts
+new file mode 100644
+index 0000000..8989608
+--- /dev/null
++++ b/lib/billing/usage.ts
+@@ -0,0 +1,132 @@
++// Usage + billing summary for the Billing & Usage page.
++//
++// `getUsageSummary` reads three sources the app already records:
++//   - ai_usage_daily  → spend + request count (last 30 days)
++//   - generation_run  → AI pipeline executions (last 30 days)
++//   - subscription    → plan / status (from Stripe webhooks; 0011_billing.sql)
++// Every query tolerates its table being absent (migrations 0003/0007/0011 may
++// not be applied) — a missing-table error surfaces as zeros / defaults so the
++// page never crashes on a fresh DB. The pure formatters below are unit-tested;
++// the Supabase query path is integration-only.
++
++import type { SupabaseClient } from '@supabase/supabase-js';
++
++export interface UsageSummary {
++  plan: string;
++  status: string;
++  spendUsd30d: number;
++  requests30d: number;
++  generations30d: number;
++}
++
++/** "Relation does not exist" — Postgres 42P01; PostgREST schema-cache misses. */
++function isMissingTableError(error: { code?: string } | null): boolean {
++  return (
++    error?.code === '42P01' ||
++    error?.code === 'PGRST205' ||
++    error?.code === 'PGRST204'
++  );
++}
++
++/** ISO date (UTC) for `n` days ago — used for the 30-day windows. */
++function daysAgoIso(days: number): string {
++  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
++}
++
++/** `YYYY-MM-DD` (UTC) for `n` days ago — ai_usage_daily keys on a `date`. */
++function daysAgoDate(days: number): string {
++  return daysAgoIso(days).slice(0, 10);
++}
++
++interface UsageDailyRow {
++  spent_usd: number | string | null;
++  request_count: number | null;
++}
++
++interface SubscriptionRow {
++  plan: string | null;
++  status: string | null;
++}
++
++/**
++ * Aggregate the current user's 30-day usage plus their subscription plan.
++ * Returns zeros / `free`+`inactive` defaults when any source table is missing.
++ */
++export async function getUsageSummary(
++  supabase: SupabaseClient,
++  userId: string
++): Promise<UsageSummary> {
++  const summary: UsageSummary = {
++    plan: 'free',
++    status: 'inactive',
++    spendUsd30d: 0,
++    requests30d: 0,
++    generations30d: 0,
++  };
++
++  // --- ai_usage_daily: sum spend + request_count over the last 30 days ---
++  {
++    const { data, error } = await supabase
++      .from('ai_usage_daily')
++      .select('spent_usd, request_count')
++      .eq('user_id', userId)
++      .gte('usage_date', daysAgoDate(30));
++
++    if (!error && data) {
++      for (const row of data as UsageDailyRow[]) {
++        summary.spendUsd30d += Number(row.spent_usd ?? 0) || 0;
++        summary.requests30d += Number(row.request_count ?? 0) || 0;
++      }
++    } else if (error && !isMissingTableError(error)) {
++      throw error;
++    }
++  }
++
++  // --- generation_run: count rows in the last 30 days ---
++  {
++    const { count, error } = await supabase
++      .from('generation_run')
++      .select('id', { count: 'exact', head: true })
++      .eq('user_id', userId)
++      .gte('created_at', daysAgoIso(30));
++
++    if (!error) {
++      summary.generations30d = count ?? 0;
++    } else if (!isMissingTableError(error)) {
++      throw error;
++    }
++  }
++
++  // --- subscription: plan + status (default free/inactive when absent) ---
++  {
++    const { data, error } = await supabase
++      .from('subscription')
++      .select('plan, status')
++      .eq('user_id', userId)
++      .maybeSingle();
++
++    if (!error && data) {
++      const row = data as SubscriptionRow;
++      summary.plan = row.plan ?? 'free';
++      summary.status = row.status ?? 'inactive';
++    } else if (error && !isMissingTableError(error)) {
++      // maybeSingle() returns no error for "no rows"; a real error other than
++      // a missing table propagates.
++      throw error;
++    }
++  }
++
++  return summary;
++}
++
++/** Format a USD amount as `$1.23`. Non-finite / negative input reads as `$0.00`. */
++export function formatUsd(n: number): string {
++  const safe = Number.isFinite(n) && n > 0 ? n : 0;
++  return `$${safe.toFixed(2)}`;
++}
++
++/** Human label for a plan id: `free` → `Free`, `pro` → `Pro`. */
++export function planLabel(plan: string): string {
++  if (!plan) return 'Free';
++  return plan.charAt(0).toUpperCase() + plan.slice(1);
++}
+diff --git a/supabase/migrations/0011_billing.sql b/supabase/migrations/0011_billing.sql
+new file mode 100644
+index 0000000..7f70541
+--- /dev/null
++++ b/supabase/migrations/0011_billing.sql
+@@ -0,0 +1,36 @@
++-- ContentOS — subscription billing (Stripe)
++-- One row per user tracking plan/status mirrored from Stripe webhooks.
++-- Writes happen ONLY via the service-role webhook (createServiceClient) —
++-- users get a read-own policy but no insert/update policy, so nobody can
++-- self-upgrade by writing this table with their own session.
++-- Idempotent: safe to re-run. Depends on set_updated_at() (0001_init.sql).
++
++create table if not exists subscription (
++  user_id uuid primary key references auth.users(id) on delete cascade,
++  plan text not null default 'free',            -- 'free' | 'pro'
++  status text not null default 'inactive',      -- Stripe subscription status
++  stripe_customer_id text,
++  stripe_subscription_id text,
++  current_period_end timestamptz,
++  updated_at timestamptz not null default now()
++);
++
++create index if not exists idx_subscription_stripe_customer
++  on subscription(stripe_customer_id);
++create index if not exists idx_subscription_stripe_subscription
++  on subscription(stripe_subscription_id);
++
++-- ---------------------------------------------------------------------------
++-- RLS: owner-only SELECT. No insert/update/delete policy — the service-role
++-- webhook bypasses RLS to write; regular sessions can only read their row.
++-- ---------------------------------------------------------------------------
++alter table subscription enable row level security;
++
++drop policy if exists "subscription_select_own" on subscription;
++create policy "subscription_select_own" on subscription
++  for select using (user_id = (select auth.uid()));
++
++drop trigger if exists subscription_set_updated_at on subscription;
++create trigger subscription_set_updated_at
++before update on subscription
++for each row execute function set_updated_at();

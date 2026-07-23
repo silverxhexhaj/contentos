@@ -1,0 +1,562 @@
+=== COMMITS ===
+46d5f15 Add phone-native previews: PhoneFrame chrome + Script/Caption tabs
+
+=== STAT ===
+ components/studio/PreviewPanel.tsx        | 178 ++++++++++++++++++++++++++++--
+ components/studio/previews/PhoneFrame.tsx | 106 ++++++++++++++++++
+ components/studio/previews/Vertical.tsx   |  20 ++--
+ lib/packages/structured.test.ts           |  24 ++++
+ lib/packages/structured.ts                |   6 +-
+ 5 files changed, 319 insertions(+), 15 deletions(-)
+
+=== DIFF ===
+diff --git a/components/studio/PreviewPanel.tsx b/components/studio/PreviewPanel.tsx
+index 413e208..38d9f72 100644
+--- a/components/studio/PreviewPanel.tsx
++++ b/components/studio/PreviewPanel.tsx
+@@ -2,22 +2,24 @@
+ 
+ import * as React from 'react';
+ import { useStudioStore } from '@/lib/store/studioStore';
+ import { useAppStore } from '@/lib/store/appStore';
+ import { useBusinessStore } from '@/lib/store/businessStore';
+ import { SEED } from '@/lib/seed';
+ import type { BizId } from '@/lib/seed/types';
+ import { addDays, dateKeyFromDate, formatDateLabel } from '@/lib/posts/dates';
+-import { Button, Modal } from '@/components/ui';
++import type { StoryFrame, VideoScript } from '@/lib/packages/types';
++import { Button, Modal, SegmentedTabs } from '@/components/ui';
+ import { Instagram } from './previews/Instagram';
+ import { LinkedIn } from './previews/LinkedIn';
+ import { XPost } from './previews/XPost';
+ import { Vertical } from './previews/Vertical';
+ import { Facebook } from './previews/Facebook';
++import { PhoneFrame } from './previews/PhoneFrame';
+ 
+ interface ScheduleSlot {
+   key: string;
+   label: string;
+   day: number;
+   time: string;
+   tag?: string;
+ }
+@@ -46,42 +48,174 @@ function buildScheduleSlots(): ScheduleSlot[] {
+     {
+       key: 'sat',
+       label: `${formatDateLabel(dateKeyFromDate(saturday))} · 11:00`,
+       day: dateKeyFromDate(saturday),
+       time: '11:00',
+     },
+   ];
+ }
++
++/**
++ * Read-only "Script" view — the on-screen script for a video (`VideoScript`)
++ * or the ordered frame lines for a Story (`StoryFrame[]`). Video takes
++ * priority when both happen to be present. `dark` matches whichever chrome
++ * the caller is nesting this inside (PhoneFrame vs. the plain card style
++ * used by the feed previews).
++ */
++function renderScript(
++  video: VideoScript | null,
++  frames: StoryFrame[],
++  dark: boolean
++): React.ReactNode {
++  if (!video && frames.length === 0) return null;
++
++  const wrapStyle: React.CSSProperties = dark
++    ? {
++        width: 216,
++        height: 384,
++        overflowY: 'auto',
++        background: '#101013',
++        color: 'rgba(255,255,255,.92)',
++        padding: '30px 13px 22px',
++        fontFamily: "'Geist', sans-serif",
++        fontSize: 11,
++        lineHeight: 1.5,
++      }
++    : {
++        width: 282,
++        background: '#fff',
++        borderRadius: 14,
++        boxShadow: '0 2px 6px rgba(11,15,16,.06), 0 16px 40px rgba(11,15,16,.1)',
++        overflow: 'hidden',
++        padding: 16,
++        fontFamily: "'Geist', sans-serif",
++        color: '#0b0f10',
++        fontSize: 11.5,
++        lineHeight: 1.5,
++      };
++
++  const labelStyle: React.CSSProperties = {
++    fontSize: 9.5,
++    fontWeight: 700,
++    letterSpacing: '.06em',
++    textTransform: 'uppercase',
++    color: dark ? 'rgba(255,255,255,.5)' : '#647070',
++    marginBottom: 4,
++    marginTop: 12,
++  };
++
++  const bodyStyle: React.CSSProperties = {
++    fontSize: dark ? 11 : 11.5,
++    lineHeight: 1.5,
++  };
++
++  return (
++    <div style={wrapStyle}>
++      {video ? (
++        <>
++          {video.hook ? (
++            <>
++              <div style={{ ...labelStyle, marginTop: 0 }}>Hook</div>
++              <div style={bodyStyle}>{video.hook}</div>
++            </>
++          ) : null}
++          {video.valueBeats?.filter(Boolean).length ? (
++            <>
++              <div style={labelStyle}>Value beats</div>
++              <ol style={{ margin: 0, paddingLeft: 16, listStyleType: 'decimal', listStylePosition: 'outside' }}>
++                {video.valueBeats.filter(Boolean).map((beat, i) => (
++                  <li key={i} style={{ ...bodyStyle, marginBottom: 3 }}>
++                    {beat}
++                  </li>
++                ))}
++              </ol>
++            </>
++          ) : null}
++          {video.onScreenText?.filter(Boolean).length ? (
++            <>
++              <div style={labelStyle}>On-screen text</div>
++              <div style={bodyStyle}>{video.onScreenText.filter(Boolean).join(' · ')}</div>
++            </>
++          ) : null}
++          {video.shotList?.filter(Boolean).length ? (
++            <>
++              <div style={labelStyle}>Shot list</div>
++              <ul style={{ margin: 0, paddingLeft: 16, listStyleType: 'disc', listStylePosition: 'outside' }}>
++                {video.shotList.filter(Boolean).map((shot, i) => (
++                  <li key={i} style={{ ...bodyStyle, marginBottom: 3 }}>
++                    {shot}
++                  </li>
++                ))}
++              </ul>
++            </>
++          ) : null}
++          {video.spokenScript ? (
++            <>
++              <div style={labelStyle}>Spoken script</div>
++              <div style={{ ...bodyStyle, whiteSpace: 'pre-wrap' }}>{video.spokenScript}</div>
++            </>
++          ) : null}
++        </>
++      ) : (
++        frames
++          .slice()
++          .sort((a, b) => a.index - b.index)
++          .map((f, i) => (
++            <div key={f.index ?? i} style={{ marginBottom: 12 }}>
++              <div style={{ ...labelStyle, marginTop: i === 0 ? 0 : 12 }}>Frame {i + 1}</div>
++              <div style={bodyStyle}>{f.text}</div>
++              {f.stickerHint ? (
++                <div
++                  style={{
++                    fontSize: 10,
++                    marginTop: 3,
++                    color: dark ? 'rgba(255,255,255,.55)' : '#0b7e85',
++                  }}
++                >
++                  ✦ {f.stickerHint}
++                </div>
++              ) : null}
++            </div>
++          ))
++      )}
++    </div>
++  );
++}
++
+ export function PreviewPanel() {
+   const biz = useStudioStore((s) => s.biz);
+   const preview = useStudioStore((s) => s.preview);
+   const caption = useStudioStore((s) => s.caption);
+   const captionLive = useStudioStore((s) => s.captionLive);
+   const hashtags = useStudioStore((s) => s.hashtags);
+   const imgRatio = useStudioStore((s) => s.imgRatio);
+   const imgGen = useStudioStore((s) => s.imgGen);
+   const imgUrl = useStudioStore((s) => s.imgUrl);
+   const generated = useStudioStore((s) => s.generated);
+   const plats = useStudioStore((s) => s.plats);
++  const format = useStudioStore((s) => s.format);
++  const video = useStudioStore((s) => s.video);
++  const frames = useStudioStore((s) => s.frames);
+ 
+   const setPreview = useStudioStore((s) => s.setPreview);
+   const saveDraft = useStudioStore((s) => s.saveDraft);
+   const sendForApproval = useStudioStore((s) => s.sendForApproval);
+   const schedule = useStudioStore((s) => s.schedule);
+   const publishNow = useStudioStore((s) => s.publishNow);
+   const exportPackage = useStudioStore((s) => s.exportPackage);
+   const imgPersisting = useStudioStore((s) => s.imgPersisting);
+ 
+   const showToast = useAppStore((s) => s.showToast);
+ 
+   const [modalOpen, setModalOpen] = React.useState(false);
+   const [selectedSlot, setSelectedSlot] = React.useState<string>('tomorrow');
+   const [customPickerOpen, setCustomPickerOpen] = React.useState(false);
+   const [customDateTime, setCustomDateTime] = React.useState('');
++  const [previewTab, setPreviewTab] = React.useState<'caption' | 'script'>('caption');
+   const scheduleSlots = React.useMemo(() => buildScheduleSlots(), []);
+ 
+   const business = useBusinessStore((s) => s.businesses[biz as BizId]);
+   const platform = SEED.platforms.find((p) => p.id === preview);
+ 
+   const rawCaption = captionLive || caption;
+   const displayCaption = rawCaption || 'Your caption appears here after you generate.';
+ 
+@@ -155,40 +289,59 @@ export function PreviewPanel() {
+     business,
+     caption: displayCaption,
+     hashtags,
+     imgRatio,
+     imgGen,
+     imgUrl: imgUrl || undefined,
+   };
+ 
++  // Instagram Reels share the "in-app phone" look with TikTok/Shorts once the
++  // package format is a short video — the feed-style card is only for a
++  // regular IG feed post.
++  const isReel = preview === 'ig' && format === 'Short video';
++  const isPhoneFormat = preview === 'tt' || preview === 'yt' || isReel;
++
+   let mockup: React.ReactNode = null;
+   switch (preview) {
+     case 'ig':
+-      mockup = <Instagram {...previewProps} />;
++      mockup = isReel ? (
++        <Vertical {...previewProps} variant="ig" framed />
++      ) : (
++        <Instagram {...previewProps} />
++      );
+       break;
+     case 'li':
+       mockup = <LinkedIn {...previewProps} />;
+       break;
+     case 'x':
+       mockup = <XPost {...previewProps} />;
+       break;
+     case 'tt':
+-      mockup = <Vertical {...previewProps} variant="tt" />;
++      mockup = <Vertical {...previewProps} variant="tt" framed />;
+       break;
+     case 'yt':
+-      mockup = <Vertical {...previewProps} variant="yt" />;
++      mockup = <Vertical {...previewProps} variant="yt" framed />;
+       break;
+     case 'fb':
+       mockup = <Facebook {...previewProps} />;
+       break;
+     default:
+       mockup = <Instagram {...previewProps} />;
+   }
+ 
++  // Script/Caption toggle — only relevant when this package actually has a
++  // video script (Short video format) or ordered story frames (Story format).
++  const hasScript = Boolean(video) || frames.length > 0;
++  const activeTab: 'caption' | 'script' = hasScript ? previewTab : 'caption';
++  const scriptNode = activeTab === 'script' ? renderScript(video, frames, isPhoneFormat) : null;
++
++  const bodyContent = scriptNode ?? mockup;
++  const framedBody = isPhoneFormat ? <PhoneFrame>{bodyContent}</PhoneFrame> : bodyContent;
++
+   const platsLabel = plats
+     .map((k) => SEED.platforms.find((p) => p.id === k)?.name ?? k)
+     .join(', ');
+ 
+   return (
+     <div
+       className="flex w-[344px] shrink-0 flex-col bg-[var(--surface)] border-l border-[var(--border)]"
+       style={{ height: '100%' }}
+@@ -248,20 +401,31 @@ export function PreviewPanel() {
+             background: 'var(--success)',
+             animation: 'pulseDot 2s infinite',
+           }}
+         />
+       </div>
+ 
+       {/* Body: mockup */}
+       <div
+-        className="flex flex-1 items-start justify-center overflow-auto"
+-        style={{ background: '#eef2f2', padding: '18px 16px', minHeight: 0 }}
++        className="flex flex-1 flex-col items-center overflow-auto"
++        style={{ background: '#eef2f2', padding: '18px 16px', gap: 10, minHeight: 0 }}
+       >
+-        {mockup}
++        {hasScript ? (
++          <SegmentedTabs
++            options={[
++              { value: 'caption', label: 'Caption' },
++              { value: 'script', label: 'Script' },
++            ]}
++            value={activeTab}
++            onValueChange={(v) => setPreviewTab(v as 'caption' | 'script')}
++            className="shrink-0"
++          />
++        ) : null}
++        <div className="flex w-full justify-center">{framedBody}</div>
+       </div>
+ 
+       {/* Footer */}
+       <div
+         className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface)]"
+         style={{ padding: '12px 16px' }}
+       >
+         <div className="flex items-center text-[11px] text-[var(--ink-muted)]">
+diff --git a/components/studio/previews/PhoneFrame.tsx b/components/studio/previews/PhoneFrame.tsx
+new file mode 100644
+index 0000000..907c872
+--- /dev/null
++++ b/components/studio/previews/PhoneFrame.tsx
+@@ -0,0 +1,106 @@
++export interface PhoneFrameProps {
++  children: React.ReactNode;
++}
++
++/**
++ * Device-chrome wrapper for the vertical/reel previews — a dark bezel, an
++ * iOS-style status bar overlay ("9:41" + signal/wifi/battery glyphs), and a
++ * home-indicator pill at the bottom. Purely presentational: the caller's
++ * content fills the screen edge to edge, so it should clip to rounded
++ * corners on its own (or rely on this wrapper's overflow: hidden).
++ */
++export function PhoneFrame({ children }: PhoneFrameProps) {
++  return (
++    <div
++      style={{
++        display: 'inline-block',
++        padding: 9,
++        borderRadius: 32,
++        background: 'linear-gradient(180deg, #202024, #08080a)',
++        boxShadow: '0 2px 6px rgba(11,15,16,.14), 0 22px 50px rgba(11,15,16,.26)',
++      }}
++    >
++      <div
++        style={{
++          position: 'relative',
++          width: 216,
++          overflow: 'hidden',
++          borderRadius: 24,
++          background: '#101013',
++        }}
++      >
++        {/* Status bar */}
++        <div
++          style={{
++            position: 'absolute',
++            top: 0,
++            left: 0,
++            right: 0,
++            zIndex: 5,
++            display: 'flex',
++            alignItems: 'center',
++            justifyContent: 'space-between',
++            padding: '7px 15px 0',
++            fontFamily: "'Geist', sans-serif",
++            fontSize: 10,
++            fontWeight: 700,
++            color: '#fff',
++            pointerEvents: 'none',
++          }}
++        >
++          <span>9:41</span>
++          <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
++            {/* Signal */}
++            <svg width="12" height="8" viewBox="0 0 12 8" fill="#fff" aria-hidden="true">
++              <rect x="0" y="5" width="2" height="3" rx="0.5" />
++              <rect x="3.3" y="3.3" width="2" height="4.7" rx="0.5" />
++              <rect x="6.6" y="1.6" width="2" height="6.4" rx="0.5" />
++              <rect x="9.9" y="0" width="2" height="8" rx="0.5" />
++            </svg>
++            {/* Wifi */}
++            <svg
++              width="12"
++              height="9"
++              viewBox="0 0 12 9"
++              fill="none"
++              stroke="#fff"
++              strokeWidth={1.1}
++              strokeLinecap="round"
++              aria-hidden="true"
++            >
++              <path d="M1 3.3 A8 8 0 0 1 11 3.3" />
++              <path d="M3 5.6 A5 5 0 0 1 9 5.6" />
++              <circle cx="6" cy="8" r="1" fill="#fff" stroke="none" />
++            </svg>
++            {/* Battery */}
++            <svg width="18" height="9" viewBox="0 0 18 9" fill="none" aria-hidden="true">
++              <rect x="0.5" y="0.5" width="14.5" height="8" rx="2" stroke="#fff" strokeOpacity={0.7} />
++              <rect x="2" y="2" width="11.5" height="5" rx="1" fill="#fff" />
++              <rect x="15.5" y="3" width="1.5" height="3" rx="0.7" fill="#fff" fillOpacity={0.7} />
++            </svg>
++          </div>
++        </div>
++
++        {children}
++
++        {/* Home indicator */}
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 6,
++            left: '50%',
++            transform: 'translateX(-50%)',
++            width: 60,
++            height: 4,
++            borderRadius: 2,
++            background: 'rgba(255,255,255,.75)',
++            zIndex: 5,
++            pointerEvents: 'none',
++          }}
++        />
++      </div>
++    </div>
++  );
++}
++
++export default PhoneFrame;
+diff --git a/components/studio/previews/Vertical.tsx b/components/studio/previews/Vertical.tsx
+index 2ab5744..5840d60 100644
+--- a/components/studio/previews/Vertical.tsx
++++ b/components/studio/previews/Vertical.tsx
+@@ -1,28 +1,34 @@
+ import type { PreviewProps } from './types';
+ import { imgAreaBg, truncate } from './types';
+ 
+ export interface VerticalProps extends PreviewProps {
+-  /** tt = TikTok ("For You"), yt = YouTube Shorts ("Shorts") */
+-  variant: 'tt' | 'yt';
++  /** tt = TikTok ("For You"), yt = YouTube Shorts ("Shorts"), ig = Instagram Reels */
++  variant: 'tt' | 'yt' | 'ig';
++  /**
++   * When true, this preview is nested inside a `PhoneFrame` — drop its own
++   * floating card shadow/corners so the frame owns the outer device chrome
++   * (avoids a double bezel).
++   */
++  framed?: boolean;
+ }
+ 
+-export function Vertical({ business, caption, imgGen, imgUrl, variant }: VerticalProps) {
+-  const topLabel = variant === 'yt' ? 'Shorts' : 'For You';
++export function Vertical({ business, caption, imgGen, imgUrl, variant, framed }: VerticalProps) {
++  const topLabel = variant === 'yt' ? 'Shorts' : variant === 'ig' ? 'Reels' : 'For You';
+   const audioLine = variant === 'yt' ? `${business.name} · original` : `original sound — ${business.handle}`;
+ 
+   return (
+     <div
+       style={{
+         width: 216,
+         height: 384,
+         background: '#101013',
+-        borderRadius: 18,
+-        boxShadow: '0 2px 6px rgba(11,15,16,.1), 0 20px 48px rgba(11,15,16,.2)',
++        borderRadius: framed ? 0 : 18,
++        boxShadow: framed ? 'none' : '0 2px 6px rgba(11,15,16,.1), 0 20px 48px rgba(11,15,16,.2)',
+         position: 'relative',
+         overflow: 'hidden',
+         fontFamily: "'Geist', sans-serif",
+       }}
+     >
+       <div
+         style={{
+           position: 'absolute',
+@@ -36,17 +42,17 @@ export function Vertical({ business, caption, imgGen, imgUrl, variant }: Vertica
+           position: 'absolute',
+           inset: 0,
+           background: 'linear-gradient(180deg, rgba(16,16,19,0) 55%, rgba(16,16,19,.75))',
+         }}
+       />
+       <div
+         style={{
+           position: 'absolute',
+-          top: 10,
++          top: framed ? 26 : 10,
+           left: 0,
+           right: 0,
+           textAlign: 'center',
+           fontSize: 10,
+           color: 'rgba(255,255,255,.8)',
+           fontWeight: 600,
+         }}
+       >
+diff --git a/lib/packages/structured.test.ts b/lib/packages/structured.test.ts
+index 3a1a0fe..1c3245a 100644
+--- a/lib/packages/structured.test.ts
++++ b/lib/packages/structured.test.ts
+@@ -37,16 +37,40 @@ describe('slidesFromCaption', () => {
+     expect(slides.length).toBe(3);
+   });
+ });
+ 
+ describe('platformCharLimit', () => {
+   it('enforces X limit', () => {
+     expect(platformCharLimit('x')).toBe(280);
+   });
++
++  it('enforces LinkedIn limit', () => {
++    expect(platformCharLimit('li')).toBe(3000);
++  });
++
++  it('enforces Instagram limit', () => {
++    expect(platformCharLimit('ig')).toBe(2200);
++  });
++
++  it('enforces TikTok limit', () => {
++    expect(platformCharLimit('tt')).toBe(2200);
++  });
++
++  it('enforces Facebook limit', () => {
++    expect(platformCharLimit('fb')).toBe(63206);
++  });
++
++  it('enforces YouTube Shorts title limit', () => {
++    expect(platformCharLimit('yt')).toBe(100);
++  });
++
++  it('returns null for an unknown platform', () => {
++    expect(platformCharLimit('unknown')).toBeNull();
++  });
+ });
+ 
+ describe('eval fixtures', () => {
+   it('scores multi-platform variants higher for platform fit', () => {
+     const low = scoreHeuristic({
+       hooks: ['a', 'b', 'c'],
+       captions: { v1: 'long enough caption here', v2: 'second', v3: 'third' },
+       platforms: ['ig', 'li'],
+diff --git a/lib/packages/structured.ts b/lib/packages/structured.ts
+index c0adbc1..0670763 100644
+--- a/lib/packages/structured.ts
++++ b/lib/packages/structured.ts
+@@ -272,16 +272,20 @@ export function formatNeedsVideo(format: string): boolean {
+ export function platformCharLimit(platform: PlatformId | string): number | null {
+   switch (platform) {
+     case 'x':
+       return 280;
+     case 'li':
+       return 3000;
+     case 'ig':
+       return 2200;
++    case 'tt':
++      return 2200;
+     case 'fb':
+-      return 5000;
++      return 63206;
++    case 'yt':
++      return 100;
+     default:
+       return null;
+   }
+ }
+ 
+ export type { ContentFormat };
